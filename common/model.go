@@ -14,6 +14,7 @@ var (
 		"dall-e-2",
 		"prefix:dall-e", // Deprecated upstream models; retained for compatible routes.
 		"gpt-image-",
+		"seedream-",
 		"qwen-image",
 		"z-image",
 		"wan2.7-image-pro",

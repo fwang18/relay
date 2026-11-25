@@ -27,6 +27,11 @@ func TestWanEndpointsDistinguishImagesFromVideos(t *testing.T) {
 	}
 }
 
+func TestSeedreamIsListedAsImageGeneration(t *testing.T) {
+	endpoints := common.GetEndpointTypesByChannelType(constant.ChannelTypeNewAPI, "doubao-seedream-5-5-261028")
+	assert.Contains(t, endpoints, constant.EndpointTypeImageGeneration)
+}
+
 // /v1/models reports the DeepSeek Search and Fetch routing names with their
 // own endpoint on the channels that relay them; chat models keep their list.
 func TestDeepSeekToolRoutingNamesReportTheirEndpoint(t *testing.T) {
