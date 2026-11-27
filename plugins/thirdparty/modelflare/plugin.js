@@ -38,14 +38,15 @@ const MODELS = {
   },
   "kling-3.0": {
     family: "kling",
-    resolutions: ["720p", "1080p", "4k"],
+    // 4k is offered upstream but not sold here (2026-11-27 pricing decision).
+    resolutions: ["720p", "1080p"],
     defaultResolution: "720p",
     seconds: [3, 5, 8, 10, 15],
     defaultSeconds: 5,
     ratios: ["16:9", "9:16", "1:1"],
     defaultRatio: "16:9",
     audio: true,
-    modes: { "720p": "std", "1080p": "pro", "4k": "4k" },
+    modes: { "720p": "std", "1080p": "pro" },
   },
   "seedance-2.0-fast": {
     family: "seedance",
@@ -59,7 +60,8 @@ const MODELS = {
   },
   "seedance-2.5": {
     family: "seedance",
-    resolutions: ["480p", "720p", "1080p"],
+    // 1080p is offered upstream but not sold here (2026-11-27 pricing decision).
+    resolutions: ["480p", "720p"],
     defaultResolution: "720p",
     seconds: range(4, 30),
     defaultSeconds: 5,
@@ -97,7 +99,7 @@ export const meta = {
     en: "Modelflare video gateway: MiniMax-H3, Kling, Seedance and Wan text-to-video and first-frame image-to-video",
     zh: "Modelflare 视频网关：MiniMax-H3、可灵、Seedance、万相的文生视频和首帧图生视频",
   },
-  version: "0.1.0",
+  version: "0.1.1",
   author: { name: "relay" },
   baseUrl: "https://modelflare.dev",
   models: Object.keys(MODELS),
@@ -111,7 +113,7 @@ export const meta = {
     },
     // Output resolution of the generated video.
     resolution: {
-      enum: ["480p", "720p", "768p", "1080p", "2k", "4k"],
+      enum: ["480p", "720p", "768p", "1080p", "2k"],
       description: { en: "Output video resolution", zh: "输出视频分辨率" },
     },
     // Whether synchronized audio is generated ("on" / "off").

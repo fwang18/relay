@@ -173,6 +173,8 @@ func TestModelflarePluginRejectsOutOfRangeBillingInputs(t *testing.T) {
 		"huge duration":           {"wan3.0-video", map[string]any{"model": "wan3.0-video", "prompt": "x", "duration": 3600}},
 		"fractional duration":     {"wan3.0-video", map[string]any{"model": "wan3.0-video", "prompt": "x", "duration": 5.5}},
 		"resolution not offered":  {"seedance-2.0-fast", map[string]any{"model": "seedance-2.0-fast", "prompt": "x", "resolution": "1080p"}},
+		"seedance 2.5 1080p off":  {"seedance-2.5", map[string]any{"model": "seedance-2.5", "prompt": "x", "resolution": "1080p"}},
+		"kling 3.0 4k off":        {"kling-3.0", map[string]any{"model": "kling-3.0", "prompt": "x", "resolution": "4k"}},
 		"audio on silent model":   {"kling-2.5-turbo", map[string]any{"model": "kling-2.5-turbo", "prompt": "x", "audio": true}},
 		"ratio not offered":       {"kling-3.0", map[string]any{"model": "kling-3.0", "prompt": "x", "ratio": "21:9"}},
 		"base64 first frame":      {"kling-3.0", map[string]any{"model": "kling-3.0", "prompt": "x", "image": "data:image/png;base64,AAAA"}},
