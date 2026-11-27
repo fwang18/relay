@@ -72,7 +72,7 @@ func TestModelflarePluginBuildsFamilyBodiesAndFacts(t *testing.T) {
 			model:     "MiniMax-H3",
 			body:      map[string]any{"model": "MiniMax-H3", "prompt": "a kite", "quality": "high", "n": 4},
 			wantBody:  map[string]any{"model": "MiniMax-H3", "prompt": "a kite", "duration": float64(5), "seconds": "5", "resolution": "768P", "ratio": "16:9"},
-			wantFacts: map[string]any{"seconds": float64(5), "resolution": "768p", "audio": false},
+			wantFacts: map[string]any{"seconds": float64(5), "resolution": "768p", "audio": "off"},
 			wantAct:   "text_to_video",
 		},
 		{
@@ -84,7 +84,7 @@ func TestModelflarePluginBuildsFamilyBodiesAndFacts(t *testing.T) {
 					map[string]any{"type": "text", "text": "move"},
 					map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example/a.png"}, "role": "first_frame"},
 				}},
-			wantFacts: map[string]any{"seconds": float64(10), "resolution": "2k", "audio": false},
+			wantFacts: map[string]any{"seconds": float64(10), "resolution": "2k", "audio": "off"},
 			wantAct:   "image_to_video",
 		},
 		{
@@ -92,7 +92,7 @@ func TestModelflarePluginBuildsFamilyBodiesAndFacts(t *testing.T) {
 			model:     "kling-3.0",
 			body:      map[string]any{"model": "kling-3.0", "prompt": "rain", "duration": 3, "resolution": "1080p", "aspect_ratio": "9:16", "audio": true},
 			wantBody:  map[string]any{"model": "kling-3.0", "model_name": "kling-3.0", "prompt": "rain", "duration": "3", "mode": "pro", "aspect_ratio": "9:16", "sound": "on"},
-			wantFacts: map[string]any{"seconds": float64(3), "resolution": "1080p", "audio": true},
+			wantFacts: map[string]any{"seconds": float64(3), "resolution": "1080p", "audio": "on"},
 			wantAct:   "text_to_video",
 		},
 		{
@@ -100,7 +100,7 @@ func TestModelflarePluginBuildsFamilyBodiesAndFacts(t *testing.T) {
 			model:     "kling-2.5-turbo",
 			body:      map[string]any{"model": "kling-2.5-turbo", "prompt": "boat"},
 			wantBody:  map[string]any{"model": "kling-2.5-turbo", "model_name": "kling-2.5-turbo", "prompt": "boat", "duration": "5", "mode": "std", "aspect_ratio": "16:9"},
-			wantFacts: map[string]any{"seconds": float64(5), "resolution": "720p", "audio": false},
+			wantFacts: map[string]any{"seconds": float64(5), "resolution": "720p", "audio": "off"},
 			wantAct:   "text_to_video",
 		},
 		{
@@ -112,7 +112,7 @@ func TestModelflarePluginBuildsFamilyBodiesAndFacts(t *testing.T) {
 					map[string]any{"type": "text", "text": "walk"},
 					map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example/f.jpg"}, "role": "first_frame"},
 				}},
-			wantFacts: map[string]any{"seconds": float64(4), "resolution": "480p", "audio": false},
+			wantFacts: map[string]any{"seconds": float64(4), "resolution": "480p", "audio": "off"},
 			wantAct:   "image_to_video",
 		},
 		{
@@ -120,7 +120,7 @@ func TestModelflarePluginBuildsFamilyBodiesAndFacts(t *testing.T) {
 			model:     "wan3.0-video",
 			body:      map[string]any{"model": "wan3.0-video", "prompt": "city", "seconds": 2, "resolution": "480P"},
 			wantBody:  map[string]any{"model": "wan3.0-video", "prompt": "city", "duration": float64(2), "seconds": "2", "resolution": "480p", "ratio": "16:9", "audio": false},
-			wantFacts: map[string]any{"seconds": float64(2), "resolution": "480p", "audio": false},
+			wantFacts: map[string]any{"seconds": float64(2), "resolution": "480p", "audio": "off"},
 			wantAct:   "text_to_video",
 		},
 		{
@@ -130,7 +130,7 @@ func TestModelflarePluginBuildsFamilyBodiesAndFacts(t *testing.T) {
 			wantBody: map[string]any{"model": "wan3.0-video",
 				"input":      map[string]any{"prompt": "zoom", "media": []any{map[string]any{"type": "first_frame", "url": "https://cdn.example/w.png"}}},
 				"parameters": map[string]any{"duration": float64(5), "resolution": "720P", "ratio": "adaptive", "audio": true}},
-			wantFacts: map[string]any{"seconds": float64(5), "resolution": "720p", "audio": true},
+			wantFacts: map[string]any{"seconds": float64(5), "resolution": "720p", "audio": "on"},
 			wantAct:   "image_to_video",
 		},
 	}

@@ -114,17 +114,18 @@ export const meta = {
       enum: ["480p", "720p", "768p", "1080p", "2k", "4k"],
       description: { en: "Output video resolution", zh: "输出视频分辨率" },
     },
-    // Whether synchronized audio is generated.
+    // Whether synchronized audio is generated ("on" / "off").
     audio: {
-      type: "boolean",
+      enum: ["off", "on"],
+      enumLabels: { off: { en: "Silent", zh: "无声" }, on: { en: "With audio", zh: "有声" } },
       description: { en: "Generated audio", zh: "生成声音" },
     },
   },
   usageExamples: [
-    { label: "MiniMax-H3 768p 5s", facts: { seconds: 5, resolution: "768p", audio: false } },
-    { label: "kling 720p 5s", facts: { seconds: 5, resolution: "720p", audio: false } },
-    { label: "kling-3.0 720p 5s audio", facts: { seconds: 5, resolution: "720p", audio: true } },
-    { label: "seedance 480p 5s", facts: { seconds: 5, resolution: "480p", audio: false } },
+    { label: "MiniMax-H3 768p 5s", facts: { seconds: 5, resolution: "768p", audio: "off" } },
+    { label: "kling 720p 5s", facts: { seconds: 5, resolution: "720p", audio: "off" } },
+    { label: "kling-3.0 720p 5s audio", facts: { seconds: 5, resolution: "720p", audio: "on" } },
+    { label: "seedance 480p 5s", facts: { seconds: 5, resolution: "480p", audio: "off" } },
   ],
   protocols: ["openai_video"],
 };
@@ -263,7 +264,7 @@ function vendorBody(intent) {
 }
 
 function usageFacts(intent) {
-  return { seconds: intent.seconds, resolution: intent.resolution, audio: intent.audio === true };
+  return { seconds: intent.seconds, resolution: intent.resolution, audio: intent.audio === true ? "on" : "off" };
 }
 
 export function buildSubmitRequest(ctx) {
