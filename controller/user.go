@@ -292,7 +292,7 @@ func Register(c *gin.Context) {
 			common.ApiErrorT(c, "Invalid invitation code")
 			return
 		}
-		if source != "ip" && source != "manual" {
+		if source != "ip" && source != "manual" && source != "download" {
 			source = "link"
 		}
 	}

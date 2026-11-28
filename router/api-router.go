@@ -15,6 +15,9 @@ import (
 )
 
 func SetApiRouter(router *gin.Engine) {
+	// 办侣安装包下载：记归因后跳到对象存储。放在 /api 外面，链接可以直接发给别人。
+	router.GET("/dl/:platform", middleware.RouteTag("web"), controller.RedirectBanlvDownload)
+
 	apiRouter := router.Group("/api")
 	apiRouter.Use(middleware.RouteTag("api"))
 	apiRouter.Use(gzip.Gzip(gzip.DefaultCompression))

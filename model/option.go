@@ -161,6 +161,8 @@ func InitOptionMap() {
 	common.OptionMap["AffWithdrawMinimumCents"] = strconv.Itoa(common.AffWithdrawMinimumCents)
 	common.OptionMap["AffDownloadWindowHours"] = strconv.Itoa(common.AffDownloadWindowHours)
 	common.OptionMap["AffFreeRegistrationLimit"] = strconv.Itoa(common.AffFreeRegistrationLimit)
+	common.OptionMap["BanlvDownloadMacURL"] = common.BanlvDownloadMacURL
+	common.OptionMap["BanlvDownloadWinURL"] = common.BanlvDownloadWinURL
 	common.OptionMap["QuotaRemindEnabled"] = strconv.FormatBool(common.QuotaRemindEnabled)
 	common.OptionMap["QuotaRemindThreshold"] = strconv.Itoa(common.QuotaRemindThreshold)
 	common.OptionMap["PreConsumedQuota"] = strconv.Itoa(common.PreConsumedQuota)
@@ -716,6 +718,15 @@ func updateOptionMap(key string, value string) (err error) {
 			return errors.New("invalid registration limit")
 		}
 		common.AffFreeRegistrationLimit = limit
+	case "BanlvDownloadMacURL", "BanlvDownloadWinURL":
+		if !strings.HasPrefix(value, "https://") {
+			return errors.New("download address must use https")
+		}
+		if key == "BanlvDownloadMacURL" {
+			common.BanlvDownloadMacURL = value
+		} else {
+			common.BanlvDownloadWinURL = value
+		}
 	case "QuotaRemindThreshold":
 		common.QuotaRemindThreshold, _ = strconv.Atoi(value)
 	case "PreConsumedQuota":

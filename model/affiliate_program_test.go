@@ -145,18 +145,22 @@ func TestAffiliateBackfillLocksAfterFirstUseAndPayment(t *testing.T) {
 	truncateTables(t)
 	a := affiliateTestUser(t, 8501, 0)
 	b := affiliateTestUser(t, 8502, 0)
-	require.NoError(t, AffBackfill(b.Id, a.AffCode))
-	require.Error(t, AffBackfill(b.Id, a.AffCode))
+	_, err := AffBackfill(b.Id, a.AffCode)
+	require.NoError(t, err)
+	_, err = AffBackfill(b.Id, a.AffCode)
+	require.Error(t, err)
 	var got User
 	require.NoError(t, DB.First(&got, b.Id).Error)
 	assert.Equal(t, a.Id, got.InviterId)
 	c := affiliateTestUser(t, 8503, 0)
 	affiliateTestOrder(t, c.Id, "aff-paid-lock", 10)
-	require.Error(t, AffBackfill(c.Id, a.AffCode))
+	_, err = AffBackfill(c.Id, a.AffCode)
+	require.Error(t, err)
 	x := affiliateTestUser(t, 8504, 0)
 	y := affiliateTestUser(t, 8505, x.Id)
 	z := affiliateTestUser(t, 8506, y.Id)
-	require.Error(t, AffBackfill(x.Id, z.AffCode))
+	_, err = AffBackfill(x.Id, z.AffCode)
+	require.Error(t, err)
 }
 
 func TestAffiliateRegistrationStopsFreeQuotaAfterIPOrDeviceLimit(t *testing.T) {
@@ -218,4 +222,83 @@ func TestAffiliateAbnormalRegistrationSkipsAllSignupRewards(t *testing.T) {
 	var storedInviter User
 	require.NoError(t, DB.First(&storedInviter, inviter.Id).Error)
 	assert.Zero(t, storedInviter.AffQuota)
+}
+
+func TestAffiliateInviteGiftAtRegistrationAndBackfill(t *testing.T) {
+	truncateTables(t)
+	oldNew, oldInvitee, oldLimit := common.QuotaForNewUser, common.QuotaForInvitee, common.AffFreeRegistrationLimit
+	common.QuotaForNewUser, common.QuotaForInvitee, common.AffFreeRegistrationLimit = 1000000, 1500000, 3
+	t.Cleanup(func() {
+		common.QuotaForNewUser, common.QuotaForInvitee, common.AffFreeRegistrationLimit = oldNew, oldInvitee, oldLimit
+	})
+	payment := operation_setting.GetPaymentSetting()
+	oldPayment := *payment
+	payment.ComplianceConfirmed = true
+	payment.ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
+	t.Cleanup(func() { *payment = oldPayment })
+	inviter := affiliateTestUser(t, 8601, 0)
+	register := func(name string, inviterID int, ip string) (*User, bool) {
+		u := &User{Username: name, Password: "password123", Status: common.UserStatusEnabled, InviterId: inviterID}
+		abnormal, err := AffRegister(u, inviterID, "", ip, name)
+		require.NoError(t, err)
+		u.FinishInsert(inviterID, abnormal)
+		return u, abnormal
+	}
+	quota := func(id int) int {
+		var u User
+		require.NoError(t, DB.Select("quota").First(&u, id).Error)
+		return u.Quota
+	}
+
+	invited, _ := register("gift_with_code", inviter.Id, "203.0.113.21")
+	assert.Equal(t, 2500000, quota(invited.Id))
+
+	plain, _ := register("gift_no_code", 0, "203.0.113.22")
+	assert.Equal(t, 1000000, quota(plain.Id))
+	granted, err := AffBackfill(plain.Id, inviter.AffCode)
+	require.NoError(t, err)
+	assert.Equal(t, 1500000, granted)
+	assert.Equal(t, 2500000, quota(plain.Id))
+	_, err = AffBackfill(plain.Id, inviter.AffCode)
+	require.Error(t, err)
+	assert.Equal(t, 2500000, quota(plain.Id))
+
+	expired, _ := register("gift_expired", 0, "203.0.113.23")
+	require.NoError(t, DB.Model(&User{}).Where("id = ?", expired.Id).Update("created_at", common.GetTimestamp()-8*86400).Error)
+	_, err = AffBackfill(expired.Id, inviter.AffCode)
+	require.Error(t, err)
+	assert.Equal(t, 1000000, quota(expired.Id))
+
+	paid, _ := register("gift_paid", 0, "203.0.113.24")
+	affiliateTestOrder(t, paid.Id, "gift-paid-first", 10)
+	_, err = AffBackfill(paid.Id, inviter.AffCode)
+	require.Error(t, err)
+	assert.Equal(t, 1000000, quota(paid.Id))
+
+	self, _ := register("gift_self", 0, "203.0.113.25")
+	var selfRow User
+	require.NoError(t, DB.First(&selfRow, self.Id).Error)
+	_, err = AffBackfill(self.Id, selfRow.AffCode)
+	require.Error(t, err)
+	assert.Equal(t, 1000000, quota(self.Id))
+
+	var flagged *User
+	for i := range 4 {
+		flagged, _ = register(fmt.Sprintf("gift_flood_%d", i), 0, "203.0.113.26")
+	}
+	granted, err = AffBackfill(flagged.Id, inviter.AffCode)
+	require.NoError(t, err)
+	assert.Zero(t, granted)
+	assert.Zero(t, quota(flagged.Id))
+}
+
+func TestAffiliateDownloadRecordedOncePerMinute(t *testing.T) {
+	truncateTables(t)
+	require.NoError(t, RecordAffDownloadOnce("AB12", "203.0.113.31", "ua"))
+	require.NoError(t, RecordAffDownloadOnce("AB12", "203.0.113.31", "ua"))
+	require.NoError(t, RecordAffDownloadOnce("CD34", "203.0.113.31", "ua"))
+	require.NoError(t, RecordAffDownloadOnce("AB12", "", "ua"))
+	var count int64
+	require.NoError(t, DB.Model(&AffDownload{}).Count(&count).Error)
+	assert.Equal(t, int64(2), count)
 }

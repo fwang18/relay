@@ -140,6 +140,11 @@ var AffCoolingDays = 7
 var AffWithdrawMinimumCents = 5000
 var AffDownloadWindowHours = 72
 var AffFreeRegistrationLimit = 3
+
+// Installer files that /dl/mac and /dl/win redirect to. Change the option to
+// publish a new desktop version.
+var BanlvDownloadMacURL = "https://banlv-dl-1476083927.cos.ap-guangzhou.myqcloud.com/banlv/download/banlv-mac-arm64-2026-11-23.dmg"
+var BanlvDownloadWinURL = "https://banlv-dl-1476083927.cos.ap-guangzhou.myqcloud.com/banlv/download/banlv-windows-x64-2026-11-23.exe"
 var ChannelDisableThreshold = 5.0
 var AutomaticDisableChannelEnabled = false
 var AutomaticEnableChannelEnabled = false
