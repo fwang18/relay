@@ -194,6 +194,15 @@ func CriticalRateLimit() func(c *gin.Context) {
 	return defNext
 }
 
+// AffPublicRateLimit limits the anonymous invitation endpoints per IP, in a
+// bucket of its own so that they never consume the register/login budget.
+func AffPublicRateLimit() func(c *gin.Context) {
+	if common.AffPublicRateLimitEnable {
+		return rateLimitFactory(common.AffPublicRateLimitNum, common.AffPublicRateLimitDuration, "AF")
+	}
+	return defNext
+}
+
 func UserCriticalRateLimit(scope string) func(c *gin.Context) {
 	if !common.CriticalRateLimitEnable {
 		return defNext

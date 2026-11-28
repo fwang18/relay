@@ -247,7 +247,7 @@ export interface UserWalletData {
 /**
  * Topup record status
  */
-export type TopupStatus = 'success' | 'pending' | 'expired'
+export type TopupStatus = 'success' | 'pending' | 'expired' | 'refunded' | 'chargeback' | 'refund_review'
 
 /**
  * Topup billing record
@@ -265,6 +265,7 @@ export interface TopupRecord {
   trade_no: string
   /** Payment method type */
   payment_method: string
+  payment_provider: string
   /** Creation timestamp */
   create_time: number
   /** Completion timestamp */
@@ -286,4 +287,11 @@ export interface BillingHistoryResponse {
  */
 export interface CompleteOrderRequest {
   trade_no: string
+}
+
+export interface ReverseEpayOrderRequest {
+  trade_no: string
+  action: 'refund' | 'mark_refunded' | 'chargeback' | 'clear_refund_review'
+  reason: string
+  confirmed: true
 }

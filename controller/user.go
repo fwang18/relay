@@ -272,7 +272,30 @@ func Register(c *gin.Context) {
 		return
 	}
 	affCode := user.AffCode // this code is the inviter's code, not the user's own code
-	inviterId, _ := model.GetUserIdByAffCode(affCode)
+	source := user.AffSource
+	if affCode == "" {
+		var lookupErr error
+		affCode, lookupErr = model.FindAffByDownload(publicClientIP(c), common.GetTimestamp())
+		if lookupErr != nil {
+			common.ApiError(c, lookupErr)
+			return
+		}
+		if affCode != "" {
+			source = "ip"
+		}
+	}
+	inviterId := 0
+	if affCode != "" {
+		var lookupErr error
+		inviterId, lookupErr = model.GetUserIdByAffCode(affCode)
+		if lookupErr != nil {
+			common.ApiErrorT(c, "Invalid invitation code")
+			return
+		}
+		if source != "ip" && source != "manual" {
+			source = "link"
+		}
+	}
 	cleanUser := model.User{
 		Username:    user.Username,
 		Password:    user.Password,
@@ -283,7 +306,8 @@ func Register(c *gin.Context) {
 	if common.EmailVerificationEnabled {
 		cleanUser.Email = user.Email
 	}
-	if err := cleanUser.Insert(inviterId); err != nil {
+	abnormalRegistration, err := model.AffRegister(&cleanUser, inviterId, source, publicClientIP(c), user.AffDeviceID)
+	if err != nil {
 		if errors.Is(err, model.ErrEmailAlreadyTaken) {
 			common.ApiErrorT(c, "Email address is already in use")
 			return
@@ -291,6 +315,7 @@ func Register(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	cleanUser.FinishInsert(inviterId, abnormalRegistration)
 
 	// 获取插入后的用户ID
 	var insertedUser model.User
@@ -1056,7 +1081,7 @@ func CreateUser(c *gin.Context) {
 			return
 		}
 	}
-	cleanUser.FinishInsert(0)
+	cleanUser.FinishInsert(0, false)
 
 	auditParams["username"] = cleanUser.Username
 	recordManageAuditFor(c, cleanUser.Id, "user.create", auditParams)

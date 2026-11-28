@@ -49,6 +49,7 @@ import { formatCurrencyFromUSD } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 
 import { useBillingHistory } from '../../hooks/use-billing-history'
+import type { ReverseEpayOrderRequest } from '../../types'
 import {
   getStatusConfig,
   getPaymentMethodName,
@@ -73,14 +74,18 @@ export function BillingHistoryDialog({
     keyword,
     loading,
     completing,
+    reversing,
     isAdmin,
     handlePageChange,
     handlePageSizeChange,
     handleSearch,
     handleCompleteOrder,
+    handleReverseEpayOrder,
   } = useBillingHistory()
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
+  const [reversal, setReversal] = useState<{ tradeNo: string; action: ReverseEpayOrderRequest['action'] } | null>(null)
+  const [reversalReason, setReversalReason] = useState('')
   const { copyToClipboard, copiedText } = useCopyToClipboard({ notify: false })
 
   const totalPages = Math.ceil(total / pageSize)
@@ -92,6 +97,17 @@ export function BillingHistoryDialog({
         setConfirmTradeNo(null)
       }
     }
+  }
+
+  const handleConfirmReversal = async () => {
+    if (!reversal || (reversal.action !== 'refund' && !reversalReason.trim())) return
+    const success = await handleReverseEpayOrder({
+      trade_no: reversal.tradeNo,
+      action: reversal.action,
+      reason: reversalReason.trim(),
+      confirmed: true,
+    })
+    if (success) { setReversal(null); setReversalReason('') }
   }
 
   return (
@@ -278,6 +294,14 @@ export function BillingHistoryDialog({
                           </Button>
                         </div>
                       )}
+                      {isAdmin && (record.status === 'success' || record.status === 'refund_review') && record.payment_provider === 'epay' && (
+                        <div className='mt-4 flex flex-wrap justify-end gap-2'>
+                          {record.status === 'success' && <Button size='sm' variant='outline' disabled={reversing} onClick={() => setReversal({ tradeNo: record.trade_no, action: 'refund' })}>{t('Request full refund')}</Button>}
+                          <Button size='sm' variant='outline' disabled={reversing} onClick={() => setReversal({ tradeNo: record.trade_no, action: 'mark_refunded' })}>{t('Mark refunded')}</Button>
+                          <Button size='sm' variant='outline' disabled={reversing} onClick={() => setReversal({ tradeNo: record.trade_no, action: 'chargeback' })}>{t('Mark chargeback')}</Button>
+                          {record.status === 'refund_review' && <Button size='sm' variant='outline' disabled={reversing} onClick={() => setReversal({ tradeNo: record.trade_no, action: 'clear_refund_review' })}>{t('Mark not refunded')}</Button>}
+                        </div>
+                      )}
                     </div>
                   )
                 })}
@@ -345,6 +369,27 @@ export function BillingHistoryDialog({
               disabled={completing}
             >
               {completing ? t('Processing...') : t('Confirm')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={!!reversal} onOpenChange={(open) => !open && setReversal(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{reversal?.action === 'refund' ? t('Request full refund') : reversal?.action === 'chargeback' ? t('Mark chargeback') : reversal?.action === 'clear_refund_review' ? t('Mark not refunded') : t('Mark refunded')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {reversal?.action === 'refund'
+                ? t('The Epay refund API will be called. Once confirmed, wallet credit and commissions will be reversed.')
+                : reversal?.action === 'clear_refund_review'
+                  ? t('Only clear this review after Epay confirms no refund occurred. Then a refund can be requested again.')
+                  : t('Only mark this after verifying the refund or chargeback in Epay. Wallet credit and commissions will be reversed.')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <Input placeholder={reversal?.action === 'refund' ? t('Note (optional)') : t('Provider verification note (required)')} value={reversalReason} onChange={(event) => setReversalReason(event.target.value)} />
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={reversing}>{t('Cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={(event) => { event.preventDefault(); void handleConfirmReversal() }} disabled={reversing || (reversal?.action !== 'refund' && !reversalReason.trim())}>
+              {reversing ? t('Processing...') : t('Confirm')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

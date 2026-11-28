@@ -28,9 +28,11 @@ import {
   getUserBillingHistory,
   getAllBillingHistory,
   completeOrder,
+  reverseEpayOrder,
   isApiSuccess,
 } from '../api'
 import type { TopupRecord } from '../types'
+import type { ReverseEpayOrderRequest } from '../types'
 
 // ============================================================================
 // Billing History Hook
@@ -56,6 +58,7 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   const requestIdRef = useRef(0)
   const [loading, setLoading] = useState(false)
   const [completing, setCompleting] = useState(false)
+  const [reversing, setReversing] = useState(false)
 
   /**
    * Fetch billing history
@@ -122,6 +125,29 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     [isAdmin, fetchBillingHistory]
   )
 
+  const handleReverseEpayOrder = useCallback(
+    async (request: ReverseEpayOrderRequest) => {
+      if (!isAdmin) return false
+      setReversing(true)
+      try {
+        const response = await reverseEpayOrder(request)
+        if (!isApiSuccess(response)) {
+          handleServerError(response, i18next.t('Failed to reverse order'))
+          return false
+        }
+        toast.success(i18next.t('Order and commissions reversed'))
+        await fetchBillingHistory()
+        return true
+      } catch (error) {
+        handleServerError(error, i18next.t('Failed to reverse order'))
+        return false
+      } finally {
+        setReversing(false)
+      }
+    },
+    [isAdmin, fetchBillingHistory]
+  )
+
   /**
    * Change page
    */
@@ -161,11 +187,13 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     keyword,
     loading,
     completing,
+    reversing,
     isAdmin,
     handlePageChange,
     handlePageSizeChange,
     handleSearch,
     handleCompleteOrder,
+    handleReverseEpayOrder,
     refresh: fetchBillingHistory,
   }
 }

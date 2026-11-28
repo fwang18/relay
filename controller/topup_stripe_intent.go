@@ -181,6 +181,10 @@ func RequestStripeIntent(c *gin.Context) {
 		paymentError(c, common.NewMessage("Failed to start payment"))
 		return
 	}
+	paidCNY := float64(minor) / 100
+	if currency == "usd" {
+		paidCNY /= setting.StripeCryptoUsdPerCny
+	}
 
 	reference := fmt.Sprintf("new-api-ref-%d-%d-%s", user.Id, time.Now().UnixMilli(), randstr.String(4))
 	tradeNo := "ref_" + common.Sha1([]byte(reference))
@@ -188,6 +192,7 @@ func RequestStripeIntent(c *gin.Context) {
 		UserId:          id,
 		Amount:          req.Amount,
 		Money:           chargedMoney,
+		PaidMoney:       paidCNY,
 		TradeNo:         tradeNo,
 		PaymentMethod:   req.Method,
 		PaymentProvider: model.PaymentProviderStripe,

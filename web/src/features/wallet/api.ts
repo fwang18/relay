@@ -33,6 +33,7 @@ import type {
   AffiliateTransferResponse,
   BillingHistoryResponse,
   CompleteOrderRequest,
+  ReverseEpayOrderRequest,
   CreemPaymentRequest,
   CreemPaymentResponse,
   WaffoPaymentRequest,
@@ -244,5 +245,12 @@ export async function completeOrder(
   request: CompleteOrderRequest
 ): Promise<ApiResponse> {
   const res = await api.post('/api/user/topup/complete', request)
+  return res.data
+}
+
+export async function reverseEpayOrder(
+  request: ReverseEpayOrderRequest
+): Promise<ApiResponse> {
+  const res = await api.post('/api/user/topup/reverse', request)
   return res.data
 }
