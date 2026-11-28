@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -333,12 +335,17 @@ func SaveAffPayoutAccount(a *AffPayoutAccount) error {
 	})
 }
 
-func AffBackfill(userID int, code string) error {
+// AffBackfill binds an inviter after registration and tops the sign-up gift up
+// to the invited amount. It returns the quota granted, which is zero for
+// accounts flagged at registration. Binding only succeeds while the account has
+// no inviter, so the gift is paid at most once.
+func AffBackfill(userID int, code string) (int, error) {
 	inviterID, err := GetUserIdByAffCode(strings.TrimSpace(code))
 	if err != nil {
-		return errors.New("invalid invitation code")
+		return 0, errors.New("invalid invitation code")
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
+	granted := 0
+	err = DB.Transaction(func(tx *gorm.DB) error {
 		var user User
 		if err := lockForUpdate(tx).Select("id", "inviter_id", "created_at").First(&user, userID).Error; err != nil {
 			return err
@@ -367,8 +374,64 @@ func AffBackfill(userID int, code string) error {
 		if result.RowsAffected != 1 {
 			return errors.New("invitation is locked")
 		}
-		return tx.Model(&AffRegistration{}).Where("user_id = ?", userID).Updates(map[string]any{"inviter_id": inviterID, "source": "backfill"}).Error
+		// Only accounts that passed the registration abuse check get the gift.
+		var registration AffRegistration
+		found := tx.Where("user_id = ?", userID).Limit(1).Find(&registration)
+		if found.Error != nil {
+			return found.Error
+		}
+		if found.RowsAffected == 0 {
+			return nil
+		}
+		if err := tx.Model(&registration).Updates(map[string]any{"inviter_id": inviterID, "source": "backfill"}).Error; err != nil {
+			return err
+		}
+		bonus := common.QuotaForInvitee
+		if registration.Abnormal || bonus <= 0 || !operation_setting.IsPaymentComplianceConfirmed() {
+			return nil
+		}
+		if err := common.ValidateWalletQuota(bonus); err != nil {
+			return err
+		}
+		credit := tx.Model(&User{}).Where("id = ? AND quota <= ?", userID, common.MaxWalletQuota-bonus).Update("quota", gorm.Expr("quota + ?", bonus))
+		if credit.Error != nil {
+			return credit.Error
+		}
+		if credit.RowsAffected == 1 {
+			granted = bonus
+		}
+		return nil
 	})
+	if err != nil {
+		return 0, err
+	}
+	if granted > 0 {
+		if err := cacheIncrUserQuota(userID, int64(granted)); err != nil {
+			common.SysLog(common.LogText("failed to increase user quota: %s", err.Error()))
+		}
+		RecordLog(userID, LogTypeSystem, common.NewMessage("Invitation code bonus {{quota}}", map[string]any{"quota": logger.FormatQuota(granted)}))
+	}
+	return granted, nil
+}
+
+// RecordAffDownloadOnce stores a download for IP attribution. Repeated clicks
+// from the same address within a minute are kept as one record.
+func RecordAffDownloadOnce(code, ip, userAgent string) error {
+	if ip == "" {
+		return nil
+	}
+	if len(userAgent) > 512 {
+		userAgent = userAgent[:512]
+	}
+	now := common.GetTimestamp()
+	var recent int64
+	if err := DB.Model(&AffDownload{}).Where("ip = ? AND code = ? AND created_at >= ?", ip, code, now-60).Count(&recent).Error; err != nil {
+		return err
+	}
+	if recent > 0 {
+		return nil
+	}
+	return DB.Create(&AffDownload{Code: code, IP: ip, UserAgent: userAgent, CreatedAt: now}).Error
 }
 
 func FindAffByDownload(ip string, now int64) (string, error) {

@@ -280,11 +280,12 @@ func PostAffBackfill(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	if err := model.AffBackfill(c.GetInt("id"), req.Code); err != nil {
+	granted, err := model.AffBackfill(c.GetInt("id"), req.Code)
+	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccessT(c, "Success", nil)
+	common.ApiSuccessT(c, "Success", gin.H{"bonus_quota": granted})
 }
 
 func requireAffPassword(c *gin.Context, password string) bool {
