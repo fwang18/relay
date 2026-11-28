@@ -119,6 +119,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/user/":                                   accessTokenScopeRule("user:read"),
 	"GET /api/user/topup":                              accessTokenScopeRule("billing:read"),
 	"GET /api/user/aff/withdrawals":                    accessTokenScopeRule("billing:read"),
+	"GET /api/user/aff/report":                         accessTokenSessionRule,
+	"GET /api/user/aff/report.csv":                     accessTokenSessionRule,
 	"POST /api/user/aff/withdrawals/review":            accessTokenSessionRule,
 	"GET /api/user/aff/abnormal":                       accessTokenScopeRule("user:read"),
 	"POST /api/user/topup/complete":                    accessTokenScopeRule("billing:write"),
