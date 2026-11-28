@@ -155,6 +155,12 @@ func InitOptionMap() {
 	common.OptionMap["QuotaForInviter"] = strconv.Itoa(common.QuotaForInviter)
 	common.OptionMap["QuotaForInvitee"] = strconv.Itoa(common.QuotaForInvitee)
 	common.OptionMap["AffRebateRate"] = strconv.Itoa(common.AffRebateRate)
+	common.OptionMap["AffDirectRate"] = strconv.Itoa(common.AffDirectRate)
+	common.OptionMap["AffParentRate"] = strconv.Itoa(common.AffParentRate)
+	common.OptionMap["AffCoolingDays"] = strconv.Itoa(common.AffCoolingDays)
+	common.OptionMap["AffWithdrawMinimumCents"] = strconv.Itoa(common.AffWithdrawMinimumCents)
+	common.OptionMap["AffDownloadWindowHours"] = strconv.Itoa(common.AffDownloadWindowHours)
+	common.OptionMap["AffFreeRegistrationLimit"] = strconv.Itoa(common.AffFreeRegistrationLimit)
 	common.OptionMap["QuotaRemindEnabled"] = strconv.FormatBool(common.QuotaRemindEnabled)
 	common.OptionMap["QuotaRemindThreshold"] = strconv.Itoa(common.QuotaRemindThreshold)
 	common.OptionMap["PreConsumedQuota"] = strconv.Itoa(common.PreConsumedQuota)
@@ -674,6 +680,42 @@ func updateOptionMap(key string, value string) (err error) {
 	case "AffRebateRate":
 		rate, _ := strconv.Atoi(value)
 		common.AffRebateRate = min(max(rate, 0), 100)
+	case "AffDirectRate":
+		rate, _ := strconv.Atoi(value)
+		if rate < 0 || rate > 100 || rate+common.AffParentRate > 100 {
+			return errors.New("invalid direct commission rate")
+		}
+		common.AffDirectRate = rate
+	case "AffParentRate":
+		rate, _ := strconv.Atoi(value)
+		if rate < 0 || rate > 100 || rate+common.AffDirectRate > 100 {
+			return errors.New("invalid parent commission rate")
+		}
+		common.AffParentRate = rate
+	case "AffCoolingDays":
+		days, _ := strconv.Atoi(value)
+		if days < 0 || days > 90 {
+			return errors.New("invalid cooling period")
+		}
+		common.AffCoolingDays = days
+	case "AffWithdrawMinimumCents":
+		cents, _ := strconv.Atoi(value)
+		if cents < 100 || cents > 1000000 {
+			return errors.New("invalid withdrawal minimum")
+		}
+		common.AffWithdrawMinimumCents = cents
+	case "AffDownloadWindowHours":
+		hours, _ := strconv.Atoi(value)
+		if hours < 1 || hours > 168 {
+			return errors.New("invalid download window")
+		}
+		common.AffDownloadWindowHours = hours
+	case "AffFreeRegistrationLimit":
+		limit, _ := strconv.Atoi(value)
+		if limit < 0 || limit > 100 {
+			return errors.New("invalid registration limit")
+		}
+		common.AffFreeRegistrationLimit = limit
 	case "QuotaRemindThreshold":
 		common.QuotaRemindThreshold, _ = strconv.Atoi(value)
 	case "PreConsumedQuota":

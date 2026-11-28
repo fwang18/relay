@@ -134,6 +134,12 @@ var QuotaForInvitee = 0
 // AffRebateRate is the percent of every paid top-up an invitee makes that is
 // credited to the inviter's aff_quota (not withdrawable; transferable to quota).
 var AffRebateRate = 0
+var AffDirectRate = 7
+var AffParentRate = 3
+var AffCoolingDays = 7
+var AffWithdrawMinimumCents = 5000
+var AffDownloadWindowHours = 72
+var AffFreeRegistrationLimit = 3
 var ChannelDisableThreshold = 5.0
 var AutomaticDisableChannelEnabled = false
 var AutomaticEnableChannelEnabled = false
@@ -239,6 +245,12 @@ var (
 	CriticalRateLimitNum            = 20
 	CriticalRateLimitDuration int64 = 20 * 60
 
+	// 推广链接的公开接口（邀请人预览、二维码、下载记录与猜码）单独计数，
+	// 避免看几次邀请页就把同一 IP 的注册/登录额度用完。
+	AffPublicRateLimitEnable   bool
+	AffPublicRateLimitNum            = 120
+	AffPublicRateLimitDuration int64 = 20 * 60
+
 	UploadRateLimitNum            = 10
 	UploadRateLimitDuration int64 = 60
 
@@ -279,8 +291,11 @@ const (
 )
 
 const (
-	TopUpStatusPending = "pending"
-	TopUpStatusSuccess = "success"
-	TopUpStatusFailed  = "failed"
-	TopUpStatusExpired = "expired"
+	TopUpStatusPending      = "pending"
+	TopUpStatusSuccess      = "success"
+	TopUpStatusFailed       = "failed"
+	TopUpStatusExpired      = "expired"
+	TopUpStatusRefunded     = "refunded"
+	TopUpStatusChargeback   = "chargeback"
+	TopUpStatusRefundReview = "refund_review"
 )

@@ -52,6 +52,12 @@ func TestMain(m *testing.M) {
 		&Ability{},
 		&TopUp{},
 		&AffRebate{},
+		&AffWithdrawal{},
+		&AffWithdrawalAllocation{},
+		&AffPayoutAccount{},
+		&AffDownload{},
+		&AffRegistration{},
+		&AffRegistrationGate{},
 		&SubscriptionPlan{},
 		&SubscriptionOrder{},
 		&UserSubscription{},
@@ -88,6 +94,11 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM abilities")
 		DB.Exec("DELETE FROM top_ups")
 		DB.Exec("DELETE FROM aff_rebates")
+		DB.Exec("DELETE FROM aff_withdrawal_allocations")
+		DB.Exec("DELETE FROM aff_withdrawals")
+		DB.Exec("DELETE FROM aff_payout_accounts")
+		DB.Exec("DELETE FROM aff_downloads")
+		DB.Exec("DELETE FROM aff_registrations")
 		DB.Exec("DELETE FROM subscription_orders")
 		DB.Exec("DELETE FROM subscription_plans")
 		DB.Exec("DELETE FROM user_subscriptions")

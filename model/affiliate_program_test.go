@@ -1,0 +1,221 @@
+package model
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func affiliateTestUser(t *testing.T, id, inviter int) *User {
+	t.Helper()
+	u := &User{Id: id, Username: fmt.Sprintf("affiliate_%d", id), AffCode: fmt.Sprintf("AF%d", id), Status: common.UserStatusEnabled, InviterId: inviter}
+	require.NoError(t, DB.Create(u).Error)
+	return u
+}
+
+func affiliateTestOrder(t *testing.T, buyer int, trade string, paid float64) *TopUp {
+	t.Helper()
+	o := &TopUp{UserId: buyer, TradeNo: trade, Money: paid, Status: common.TopUpStatusSuccess}
+	require.NoError(t, DB.Create(o).Error)
+	return o
+}
+
+func TestAffiliateTwoLevelsAndOneLevel(t *testing.T) {
+	truncateTables(t)
+	oldDirect, oldParent := common.AffDirectRate, common.AffParentRate
+	common.AffDirectRate, common.AffParentRate = 7, 3
+	t.Cleanup(func() { common.AffDirectRate, common.AffParentRate = oldDirect, oldParent })
+	a := affiliateTestUser(t, 8101, 0)
+	b := affiliateTestUser(t, 8102, a.Id)
+	c := affiliateTestUser(t, 8103, b.Id)
+	d := affiliateTestUser(t, 8104, 0)
+	e := affiliateTestUser(t, 8105, d.Id)
+	require.NoError(t, RecordPaidTopUpCommissions(DB, affiliateTestOrder(t, c.Id, "aff-two", 100)))
+	require.NoError(t, RecordPaidTopUpCommissions(DB, &TopUp{UserId: c.Id, TradeNo: "aff-two", Money: 100, Status: common.TopUpStatusSuccess}))
+	require.NoError(t, RecordPaidTopUpCommissions(DB, affiliateTestOrder(t, e.Id, "aff-one", 100)))
+	var rows []AffRebate
+	require.NoError(t, DB.Order("order_no, level").Find(&rows).Error)
+	require.Len(t, rows, 3)
+	assert.Equal(t, []int{1, 1, 2}, []int{rows[0].Level, rows[1].Level, rows[2].Level})
+	assert.Equal(t, []int64{700, 700, 300}, []int64{rows[0].AmountCents, rows[1].AmountCents, rows[2].AmountCents})
+	assert.Equal(t, int64(10000), rows[2].BaseCents)
+	assert.Equal(t, a.Id, rows[2].InviterId)
+}
+
+func TestAffiliateRefundAndCoolingPeriod(t *testing.T) {
+	truncateTables(t)
+	a := affiliateTestUser(t, 8201, 0)
+	b := affiliateTestUser(t, 8202, a.Id)
+	o := affiliateTestOrder(t, b.Id, "aff-refund", 100)
+	require.NoError(t, RecordPaidTopUpCommissions(DB, o))
+	var row AffRebate
+	require.NoError(t, DB.Where("order_no = ?", o.TradeNo).First(&row).Error)
+	assert.Equal(t, AffPending, row.Status)
+	require.NoError(t, MatureAffCommissions(DB, row.AvailableAt-1))
+	require.NoError(t, DB.First(&row, row.Id).Error)
+	assert.Equal(t, AffPending, row.Status)
+	require.NoError(t, MatureAffCommissions(DB, row.AvailableAt))
+	require.NoError(t, DB.First(&row, row.Id).Error)
+	assert.Equal(t, AffAvailable, row.Status)
+	require.NoError(t, ReverseTopUpCommissions(DB, o.TradeNo))
+	require.NoError(t, ReverseTopUpCommissions(DB, o.TradeNo))
+	require.NoError(t, DB.First(&row, row.Id).Error)
+	assert.Equal(t, AffReversed, row.Status)
+	available, err := AffAvailableCents(DB, a.Id)
+	require.NoError(t, err)
+	assert.Zero(t, available)
+	converted := affiliateTestOrder(t, b.Id, "aff-refund-after-convert", 100)
+	require.NoError(t, RecordPaidTopUpCommissions(DB, converted))
+	require.NoError(t, MatureAffCommissions(DB, common.GetTimestamp()+int64(common.AffCoolingDays)*86400))
+	_, err = CreateAffWithdrawal(a.Id, 700, "convert", nil)
+	require.NoError(t, err)
+	require.NoError(t, ReverseTopUpCommissions(DB, converted.TradeNo))
+	available, err = AffAvailableCents(DB, a.Id)
+	require.NoError(t, err)
+	assert.Equal(t, int64(-700), available)
+}
+
+func TestAffiliateSelfAndCyclePayNothing(t *testing.T) {
+	truncateTables(t)
+	self := affiliateTestUser(t, 8301, 8301)
+	require.NoError(t, RecordPaidTopUpCommissions(DB, affiliateTestOrder(t, self.Id, "aff-self", 100)))
+	a := affiliateTestUser(t, 8302, 8303)
+	b := affiliateTestUser(t, 8303, a.Id)
+	require.NoError(t, RecordPaidTopUpCommissions(DB, affiliateTestOrder(t, b.Id, "aff-cycle", 100)))
+	x := affiliateTestUser(t, 8304, 8306)
+	y := affiliateTestUser(t, 8305, x.Id)
+	z := affiliateTestUser(t, 8306, y.Id)
+	require.NoError(t, RecordPaidTopUpCommissions(DB, affiliateTestOrder(t, z.Id, "aff-three-cycle", 100)))
+	var count int64
+	require.NoError(t, DB.Model(&AffRebate{}).Count(&count).Error)
+	assert.Zero(t, count)
+}
+
+func TestAffiliateWithdrawalMinimumAndReview(t *testing.T) {
+	truncateTables(t)
+	oldMin := common.AffWithdrawMinimumCents
+	common.AffWithdrawMinimumCents = 5000
+	t.Cleanup(func() { common.AffWithdrawMinimumCents = oldMin })
+	u := affiliateTestUser(t, 8401, 0)
+	key := "manual-test:1"
+	require.NoError(t, DB.Create(&AffRebate{InviterId: u.Id, InviteeId: 8402, OrderKey: &key, OrderNo: "manual-test", Level: 1, BaseCents: 100000, Rate: 7, AmountCents: 7000, Status: AffAvailable}).Error)
+	account := &AffPayoutAccount{UserId: u.Id, Method: "alipay", Account: "person@example.com", RealName: "张三"}
+	_, err := CreateAffWithdrawal(u.Id, 4999, "payout", account)
+	require.Error(t, err)
+	w, err := CreateAffWithdrawal(u.Id, 5000, "payout", account)
+	require.NoError(t, err)
+	assert.Equal(t, AffPending, w.Status)
+	available, err := AffAvailableCents(DB, u.Id)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2000), available)
+	require.NoError(t, ReviewAffWithdrawal(w.Id, false, "资料不清晰"))
+	available, err = AffAvailableCents(DB, u.Id)
+	require.NoError(t, err)
+	assert.Equal(t, int64(7000), available)
+	w, err = CreateAffWithdrawal(u.Id, 5000, "payout", account)
+	require.NoError(t, err)
+	require.NoError(t, ReviewAffWithdrawal(w.Id, true, ""))
+	require.Error(t, ReviewAffWithdrawal(w.Id, true, ""))
+	assert.False(t, ValidAffPayoutAccount(&AffPayoutAccount{Method: "wechat", Account: "wechat-id", RealName: "张三", QrImage: "data:text/html;base64,PHNjcmlwdD4="}))
+	assert.False(t, ValidAffPayoutAccount(&AffPayoutAccount{Method: "wechat", Account: "wechat-id", RealName: "张三", QrImage: "data:image/png;base64," + strings.Repeat("A", 1400000)}))
+}
+
+func TestAffiliateDownloadAttributionWindow(t *testing.T) {
+	truncateTables(t)
+	now := common.GetTimestamp()
+	old := common.AffDownloadWindowHours
+	common.AffDownloadWindowHours = 72
+	t.Cleanup(func() { common.AffDownloadWindowHours = old })
+	require.NoError(t, DB.Create(&AffDownload{Code: "OLD", IP: "203.0.113.10", CreatedAt: now - 72*3600 - 1}).Error)
+	require.NoError(t, DB.Create(&AffDownload{Code: "NEW", IP: "203.0.113.11", CreatedAt: now - 10}).Error)
+	code, err := FindAffByDownload("203.0.113.11", now)
+	require.NoError(t, err)
+	assert.Equal(t, "NEW", code)
+	code, err = FindAffByDownload("203.0.113.10", now)
+	require.NoError(t, err)
+	assert.Empty(t, code)
+}
+
+func TestAffiliateBackfillLocksAfterFirstUseAndPayment(t *testing.T) {
+	truncateTables(t)
+	a := affiliateTestUser(t, 8501, 0)
+	b := affiliateTestUser(t, 8502, 0)
+	require.NoError(t, AffBackfill(b.Id, a.AffCode))
+	require.Error(t, AffBackfill(b.Id, a.AffCode))
+	var got User
+	require.NoError(t, DB.First(&got, b.Id).Error)
+	assert.Equal(t, a.Id, got.InviterId)
+	c := affiliateTestUser(t, 8503, 0)
+	affiliateTestOrder(t, c.Id, "aff-paid-lock", 10)
+	require.Error(t, AffBackfill(c.Id, a.AffCode))
+	x := affiliateTestUser(t, 8504, 0)
+	y := affiliateTestUser(t, 8505, x.Id)
+	z := affiliateTestUser(t, 8506, y.Id)
+	require.Error(t, AffBackfill(x.Id, z.AffCode))
+}
+
+func TestAffiliateRegistrationStopsFreeQuotaAfterIPOrDeviceLimit(t *testing.T) {
+	truncateTables(t)
+	oldBonus, oldLimit := common.QuotaForNewUser, common.AffFreeRegistrationLimit
+	common.QuotaForNewUser, common.AffFreeRegistrationLimit = 1500000, 3
+	t.Cleanup(func() { common.QuotaForNewUser, common.AffFreeRegistrationLimit = oldBonus, oldLimit })
+	for i := range 4 {
+		u := &User{Username: fmt.Sprintf("risk_ip_%d", i), Password: "password123", Status: common.UserStatusEnabled}
+		abnormal, err := AffRegister(u, 0, "", "203.0.113.13", fmt.Sprintf("device-%d", i))
+		require.NoError(t, err)
+		assert.Equal(t, i >= 3, abnormal)
+		if i < 3 {
+			assert.Equal(t, 1500000, u.Quota)
+		} else {
+			assert.Zero(t, u.Quota)
+		}
+	}
+	for i := range 4 {
+		u := &User{Username: fmt.Sprintf("risk_device_%d", i), Password: "password123", Status: common.UserStatusEnabled}
+		abnormal, err := AffRegister(u, 0, "", fmt.Sprintf("203.0.113.%d", 20+i), "shared-device")
+		require.NoError(t, err)
+		assert.Equal(t, i >= 3, abnormal)
+		if i < 3 {
+			assert.Equal(t, 1500000, u.Quota)
+		} else {
+			assert.Zero(t, u.Quota)
+		}
+	}
+	var abnormal int64
+	require.NoError(t, DB.Model(&AffRegistration{}).Where("abnormal = ?", true).Count(&abnormal).Error)
+	assert.EqualValues(t, 2, abnormal)
+}
+
+func TestAffiliateAbnormalRegistrationSkipsAllSignupRewards(t *testing.T) {
+	truncateTables(t)
+	oldNew, oldInvitee, oldInviter, oldLimit := common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter, common.AffFreeRegistrationLimit
+	settings := operation_setting.GetPaymentSetting()
+	oldConfirmed, oldVersion := settings.ComplianceConfirmed, settings.ComplianceTermsVersion
+	common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter, common.AffFreeRegistrationLimit = 30000, 20000, 10000, 3
+	settings.ComplianceConfirmed, settings.ComplianceTermsVersion = true, operation_setting.CurrentComplianceTermsVersion
+	t.Cleanup(func() {
+		common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter, common.AffFreeRegistrationLimit = oldNew, oldInvitee, oldInviter, oldLimit
+		settings.ComplianceConfirmed, settings.ComplianceTermsVersion = oldConfirmed, oldVersion
+	})
+	inviter := affiliateTestUser(t, 8601, 0)
+	for i := range 4 {
+		u := &User{Username: fmt.Sprintf("reward_risk_%d", i), Password: "password123", InviterId: inviter.Id, Status: common.UserStatusEnabled}
+		abnormal, err := AffRegister(u, inviter.Id, "link", "203.0.113.77", fmt.Sprintf("unique-%d", i))
+		require.NoError(t, err)
+		if i == 3 {
+			require.True(t, abnormal)
+			u.FinishInsert(inviter.Id, abnormal)
+			var stored User
+			require.NoError(t, DB.First(&stored, u.Id).Error)
+			assert.Zero(t, stored.Quota)
+		}
+	}
+	var storedInviter User
+	require.NoError(t, DB.First(&storedInviter, inviter.Id).Error)
+	assert.Zero(t, storedInviter.AffQuota)
+}

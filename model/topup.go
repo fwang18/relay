@@ -3,7 +3,6 @@ package model
 import (
 	"errors"
 	"fmt"
-	"github.com/bytedance/gopkg/util/gopool"
 	"maps"
 
 	"github.com/QuantumNous/new-api/common"
@@ -18,6 +17,7 @@ type TopUp struct {
 	UserId          int     `json:"user_id" gorm:"index"`
 	Amount          int64   `json:"amount"`
 	Money           float64 `json:"money"`
+	PaidMoney       float64 `json:"-"` // Actual paid CNY; Money may represent credited quota for Stripe.
 	TradeNo         string  `json:"trade_no" gorm:"unique;type:varchar(255);index"`
 	PaymentMethod   string  `json:"payment_method" gorm:"type:varchar(50)"`
 	PaymentProvider string  `json:"payment_provider" gorm:"type:varchar(50);default:''"`
@@ -45,6 +45,7 @@ const (
 
 var (
 	ErrPaymentMethodMismatch = errors.New("payment method mismatch")
+	ErrPaymentAmountMismatch = errors.New("payment amount mismatch")
 	ErrTopUpNotFound         = errors.New("topup not found")
 	ErrTopUpStatusInvalid    = errors.New("topup status invalid")
 	// The quota errors reach the web console, so they carry message keys.
@@ -92,41 +93,12 @@ func ValidateTopUpQuotaCapacity(userId int, creditedQuota int) error {
 // Paid top-ups also credit the invitee's inviter with AffRebateRate percent of
 // the credited quota, inside the same transaction. Redemption codes are sold by
 // the site itself and use creditWalletQuota, which pays no rebate.
-func creditTopUpQuota(tx *gorm.DB, userId int, creditedQuota int, updates map[string]any) error {
+func creditTopUpQuota(tx *gorm.DB, topUp *TopUp, creditedQuota int, updates map[string]any) error {
+	userId := topUp.UserId
 	if err := creditWalletQuota(tx, userId, creditedQuota, updates); err != nil {
 		return err
 	}
-	if common.AffRebateRate <= 0 {
-		return nil
-	}
-	var invitee User
-	if err := tx.Select("id", "inviter_id").Where("id = ?", userId).First(&invitee).Error; err != nil {
-		return err
-	}
-	rebate := creditedQuota * common.AffRebateRate / 100
-	if invitee.InviterId == 0 || invitee.InviterId == userId || rebate <= 0 {
-		return nil
-	}
-	result := tx.Model(&User{}).Where("id = ?", invitee.InviterId).Updates(map[string]any{
-		"aff_quota":   gorm.Expr("aff_quota + ?", rebate),
-		"aff_history": gorm.Expr("aff_history + ?", rebate),
-	})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 1 {
-		if err := tx.Create(&AffRebate{InviterId: invitee.InviterId, InviteeId: userId, Quota: rebate, CreatedAt: common.GetTimestamp()}).Error; err != nil {
-			return err
-		}
-		// Written outside the transaction: on SQLite the log shares the single
-		// connection held by tx. This credit is the last step of every caller's
-		// transaction, so the log follows the commit.
-		inviterId := invitee.InviterId
-		gopool.Go(func() {
-			RecordLog(inviterId, LogTypeSystem, common.NewMessage("Invitation rebate {{quota}}", map[string]any{"quota": logger.FormatQuota(rebate)}))
-		})
-	}
-	return nil
+	return RecordPaidTopUpCommissions(tx, topUp)
 }
 
 func creditWalletQuota(tx *gorm.DB, userId int, creditedQuota int, updates map[string]any) error {
@@ -216,9 +188,13 @@ func UpdatePendingTopUpStatus(tradeNo string, expectedPaymentProvider string, ta
 // 在同一个事务内完成，因此同一订单的并发/重复回调（包括多实例部署下）最多充值一次。
 // alreadyDone=true 表示订单此前已完成，本次为幂等重复回调。
 // 进程内的 LockOrder 只是优化，正确性由本函数的数据库行锁保证。
-func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (alreadyDone bool, err error) {
+func RechargeEpay(tradeNo string, actualPaymentMethod string, paidMoney string, callerIp string) (alreadyDone bool, err error) {
 	if tradeNo == "" {
 		return false, errors.New("payment order number not provided")
+	}
+	paid, err := decimal.NewFromString(paidMoney)
+	if err != nil || paid.LessThan(decimal.NewFromFloat(0.01)) {
+		return false, ErrPaymentAmountMismatch
 	}
 
 	refCol := "`trade_no`"
@@ -234,6 +210,9 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 		}
 		if topUp.PaymentProvider != PaymentProviderEpay {
 			return ErrPaymentMethodMismatch
+		}
+		if !paid.Equal(decimal.NewFromFloat(topUp.Money).Round(2)) {
+			return ErrPaymentAmountMismatch
 		}
 		if topUp.Status == common.TopUpStatusSuccess {
 			alreadyDone = true
@@ -257,7 +236,7 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 		if err := tx.Save(topUp).Error; err != nil {
 			return err
 		}
-		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
+		return creditTopUpQuota(tx, topUp, quotaToAdd, nil)
 	})
 	if err != nil {
 		if !errors.Is(err, ErrTopUpNotFound) && !errors.Is(err, ErrPaymentMethodMismatch) && !errors.Is(err, ErrTopUpStatusInvalid) {
@@ -272,6 +251,78 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 
 	common.SysLog(common.LogText("Epay top-up succeeded trade_no=%s user_id=%d quota_to_add=%d money=%.2f", topUp.TradeNo, topUp.UserId, quotaToAdd, topUp.Money))
 	RecordTopupLog(topUp.UserId, common.NewMessage("Online top-up succeeded, amount added: {{quota}}, payment amount: {{amount}}", map[string]any{"quota": logger.FormatQuota(quotaToAdd), "amount": fmt.Sprintf("%f", topUp.Money)}), callerIp, topUp.PaymentMethod, PaymentProviderEpay)
+	return false, nil
+}
+
+// ClaimEpayRefund prevents concurrent administrators or app instances from
+// submitting the same external refund twice. An uncertain gateway result
+// remains in refund_review until an administrator reconciles it.
+func ClaimEpayRefund(tradeNo string) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var topUp TopUp
+		if err := lockForUpdate(tx).Where("trade_no = ?", tradeNo).First(&topUp).Error; err != nil {
+			return ErrTopUpNotFound
+		}
+		if topUp.PaymentProvider != PaymentProviderEpay {
+			return ErrPaymentMethodMismatch
+		}
+		if topUp.Status != common.TopUpStatusSuccess {
+			return ErrTopUpStatusInvalid
+		}
+		return tx.Model(&topUp).Update("status", common.TopUpStatusRefundReview).Error
+	})
+}
+
+func ReleaseEpayRefundClaim(tradeNo string) error {
+	return DB.Model(&TopUp{}).Where("trade_no = ? AND payment_provider = ? AND status = ?", tradeNo, PaymentProviderEpay, common.TopUpStatusRefundReview).
+		Update("status", common.TopUpStatusSuccess).Error
+}
+
+// ReverseEpayTopUp settles a verified full refund or chargeback exactly once.
+// The caller must first confirm the external payment state. A reversed order
+// loses its credited wallet quota, even if the balance has since been spent.
+func ReverseEpayTopUp(tradeNo, status string) (alreadyDone bool, err error) {
+	if tradeNo == "" || (status != common.TopUpStatusRefunded && status != common.TopUpStatusChargeback) {
+		return false, ErrTopUpStatusInvalid
+	}
+	var userID, quota int
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		var topUp TopUp
+		if err := lockForUpdate(tx).Where("trade_no = ?", tradeNo).First(&topUp).Error; err != nil {
+			return ErrTopUpNotFound
+		}
+		if topUp.PaymentProvider != PaymentProviderEpay {
+			return ErrPaymentMethodMismatch
+		}
+		if topUp.Status == status {
+			alreadyDone = true
+			return nil
+		}
+		if topUp.Status != common.TopUpStatusSuccess && topUp.Status != common.TopUpStatusRefundReview {
+			return ErrTopUpStatusInvalid
+		}
+		var quotaErr error
+		quota, quotaErr = common.WalletQuotaFromDecimalStrict(
+			decimal.NewFromInt(topUp.Amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
+		)
+		if quotaErr != nil || quota <= 0 {
+			return ErrInvalidTopUpQuota
+		}
+		userID = topUp.UserId
+		if err := tx.Model(&User{}).Where("id = ?", userID).Update("quota", gorm.Expr("quota - ?", quota)).Error; err != nil {
+			return err
+		}
+		if err := ReverseTopUpCommissions(tx, tradeNo); err != nil {
+			return err
+		}
+		return tx.Model(&topUp).Update("status", status).Error
+	})
+	if err != nil || alreadyDone {
+		return alreadyDone, err
+	}
+	if err := cacheDecrUserQuota(userID, int64(quota)); err != nil {
+		common.SysLog(common.LogText("failed to sync epay reversal to user quota cache trade_no=%s: %s", tradeNo, err.Error()))
+	}
 	return false, nil
 }
 
@@ -320,7 +371,7 @@ func Recharge(referenceId string, customerId string, callerIp string) (err error
 		if customerId != "" {
 			userUpdates = map[string]any{"stripe_customer": customerId}
 		}
-		return creditTopUpQuota(tx, topUp.UserId, quota, userUpdates)
+		return creditTopUpQuota(tx, topUp, quota, userUpdates)
 	})
 
 	if err != nil {
@@ -548,7 +599,7 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 		}
 
 		// 增加用户额度（立即写库，保持一致性）
-		if err := creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil); err != nil {
+		if err := creditTopUpQuota(tx, topUp, quotaToAdd, nil); err != nil {
 			return err
 		}
 
@@ -625,7 +676,7 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 			}
 		}
 
-		return creditTopUpQuota(tx, topUp.UserId, quota, updateFields)
+		return creditTopUpQuota(tx, topUp, quota, updateFields)
 	})
 
 	if err != nil {
@@ -683,7 +734,7 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 			return err
 		}
 
-		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
+		return creditTopUpQuota(tx, topUp, quotaToAdd, nil)
 	})
 
 	if err != nil {
@@ -743,7 +794,7 @@ func RechargeWaffoPancake(tradeNo string) (err error) {
 			return err
 		}
 
-		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
+		return creditTopUpQuota(tx, topUp, quotaToAdd, nil)
 	})
 
 	if err != nil {

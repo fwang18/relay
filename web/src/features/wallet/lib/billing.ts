@@ -46,6 +46,18 @@ export const STATUS_CONFIG: Record<TopupStatus, StatusConfig> = {
     variant: 'danger',
     label: 'Expired',
   },
+  refunded: {
+    variant: 'danger',
+    label: 'Refunded',
+  },
+  chargeback: {
+    variant: 'danger',
+    label: 'Chargeback',
+  },
+  refund_review: {
+    variant: 'warning',
+    label: 'Refund review required',
+  },
 }
 
 /**

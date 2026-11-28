@@ -11,11 +11,20 @@ import (
 // invitee's paid top-up was credited. Written in the same transaction as the
 // credit, so per-invitee totals are exact.
 type AffRebate struct {
-	Id        int   `json:"id"`
-	InviterId int   `json:"inviter_id" gorm:"index"`
-	InviteeId int   `json:"invitee_id" gorm:"index"`
-	Quota     int   `json:"quota"`
-	CreatedAt int64 `json:"created_at" gorm:"bigint"`
+	Id          int     `json:"id"`
+	InviterId   int     `json:"inviter_id" gorm:"index"`
+	InviteeId   int     `json:"invitee_id" gorm:"index"`
+	Quota       int     `json:"quota"` // Legacy first-level quota, retained for old records.
+	OrderKey    *string `json:"-" gorm:"uniqueIndex;size:260"`
+	OrderNo     string  `json:"-" gorm:"index;size:255"`
+	Level       int     `json:"level"`
+	BaseCents   int64   `json:"base_cents"`
+	Rate        int     `json:"rate"`
+	AmountCents int64   `json:"amount_cents"`
+	UsedCents   int64   `json:"used_cents"`
+	Status      string  `json:"status" gorm:"index;size:20"`
+	AvailableAt int64   `json:"available_at" gorm:"index"`
+	CreatedAt   int64   `json:"created_at" gorm:"bigint"`
 }
 
 // Invitee is what an inviter may see about someone they invited: a masked

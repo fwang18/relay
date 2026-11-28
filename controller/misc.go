@@ -77,6 +77,10 @@ func GetStatus(c *gin.Context) {
 		"quota_for_inviter":           common.QuotaForInviter,
 		"quota_for_invitee":           common.QuotaForInvitee,
 		"aff_rebate_rate":             common.AffRebateRate,
+		"aff_direct_rate":             common.AffDirectRate,
+		"aff_parent_rate":             common.AffParentRate,
+		"aff_cooling_days":            common.AffCoolingDays,
+		"aff_withdraw_minimum_cents":  common.AffWithdrawMinimumCents,
 		// 兼容旧前端：保留 display_in_currency，同时提供新的 quota_display_type
 		"display_in_currency":           operation_setting.IsCurrencyDisplay(),
 		"quota_display_type":            operation_setting.GetQuotaDisplayType(),
