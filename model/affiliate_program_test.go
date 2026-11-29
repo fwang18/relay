@@ -72,7 +72,7 @@ func TestAffiliateRefundAndCoolingPeriod(t *testing.T) {
 	converted := affiliateTestOrder(t, b.Id, "aff-refund-after-convert", 100)
 	require.NoError(t, RecordPaidTopUpCommissions(DB, converted))
 	require.NoError(t, MatureAffCommissions(DB, common.GetTimestamp()+int64(common.AffCoolingDays)*86400))
-	_, err = CreateAffWithdrawal(a.Id, 700, "convert", nil)
+	_, err = CreateAffWithdrawal(a.Id, 700, "convert", nil, "")
 	require.NoError(t, err)
 	require.NoError(t, ReverseTopUpCommissions(DB, converted.TradeNo))
 	available, err = AffAvailableCents(DB, a.Id)
@@ -105,9 +105,9 @@ func TestAffiliateWithdrawalMinimumAndReview(t *testing.T) {
 	key := "manual-test:1"
 	require.NoError(t, DB.Create(&AffRebate{InviterId: u.Id, InviteeId: 8402, OrderKey: &key, OrderNo: "manual-test", Level: 1, BaseCents: 100000, Rate: 7, AmountCents: 7000, Status: AffAvailable}).Error)
 	account := &AffPayoutAccount{UserId: u.Id, Method: "alipay", Account: "person@example.com", RealName: "张三"}
-	_, err := CreateAffWithdrawal(u.Id, 4999, "payout", account)
+	_, err := CreateAffWithdrawal(u.Id, 4999, "payout", account, "")
 	require.Error(t, err)
-	w, err := CreateAffWithdrawal(u.Id, 5000, "payout", account)
+	w, err := CreateAffWithdrawal(u.Id, 5000, "payout", account, "")
 	require.NoError(t, err)
 	assert.Equal(t, AffPending, w.Status)
 	available, err := AffAvailableCents(DB, u.Id)
@@ -117,12 +117,38 @@ func TestAffiliateWithdrawalMinimumAndReview(t *testing.T) {
 	available, err = AffAvailableCents(DB, u.Id)
 	require.NoError(t, err)
 	assert.Equal(t, int64(7000), available)
-	w, err = CreateAffWithdrawal(u.Id, 5000, "payout", account)
+	w, err = CreateAffWithdrawal(u.Id, 5000, "payout", account, "")
 	require.NoError(t, err)
 	require.NoError(t, ReviewAffWithdrawal(w.Id, true, ""))
 	require.Error(t, ReviewAffWithdrawal(w.Id, true, ""))
 	assert.False(t, ValidAffPayoutAccount(&AffPayoutAccount{Method: "wechat", Account: "wechat-id", RealName: "张三", QrImage: "data:text/html;base64,PHNjcmlwdD4="}))
 	assert.False(t, ValidAffPayoutAccount(&AffPayoutAccount{Method: "wechat", Account: "wechat-id", RealName: "张三", QrImage: "data:image/png;base64," + strings.Repeat("A", 1400000)}))
+}
+
+func TestAffiliateWithdrawalMinimumIsScopedToIP(t *testing.T) {
+	truncateTables(t)
+	oldOptions, oldMinimum := common.OptionMap, common.AffWithdrawMinimumCents
+	common.OptionMap = map[string]string{"AffWithdrawNoMinimumIPs": "203.0.113.8"}
+	common.AffWithdrawMinimumCents = 5000
+	t.Cleanup(func() {
+		common.OptionMap, common.AffWithdrawMinimumCents = oldOptions, oldMinimum
+	})
+	user := affiliateTestUser(t, 8411, 0)
+	key := "withdraw-ip-test:1"
+	require.NoError(t, DB.Create(&AffRebate{InviterId: user.Id, OrderKey: &key, AmountCents: 500, Status: AffAvailable}).Error)
+	account := &AffPayoutAccount{Method: "alipay", Account: "person@example.com", RealName: "张三"}
+
+	assert.Equal(t, 1, AffWithdrawalMinimumCents("203.0.113.8"))
+	assert.Equal(t, 5000, AffWithdrawalMinimumCents("203.0.113.81"))
+	assert.Equal(t, 5000, AffWithdrawalMinimumCents(""))
+	_, err := CreateAffWithdrawal(user.Id, 1, "payout", account, "203.0.113.81")
+	require.ErrorContains(t, err, "below withdrawal minimum")
+	_, err = CreateAffWithdrawal(user.Id, 501, "payout", account, "203.0.113.8")
+	require.ErrorContains(t, err, "commission balance insufficient")
+	withdrawal, err := CreateAffWithdrawal(user.Id, 1, "payout", account, "203.0.113.8")
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, withdrawal.AmountCents)
+	assert.Equal(t, AffPending, withdrawal.Status)
 }
 
 func TestAffiliateDownloadAttributionWindow(t *testing.T) {

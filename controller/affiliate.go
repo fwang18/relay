@@ -269,7 +269,7 @@ func GetAffCenter(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"pending_cents": pending, "available_cents": available, "paid_cents": paid, "rebates": details, "downlines": downlines, "withdrawals": withdrawals, "payout_account": account, "can_backfill": self.InviterId == 0 && paidTopups == 0 && self.CreatedAt >= common.GetTimestamp()-7*86400, "legacy_quota": self.AffQuota, "direct_rate": common.AffDirectRate, "parent_rate": common.AffParentRate, "minimum_cents": common.AffWithdrawMinimumCents}})
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"pending_cents": pending, "available_cents": available, "paid_cents": paid, "rebates": details, "downlines": downlines, "withdrawals": withdrawals, "payout_account": account, "can_backfill": self.InviterId == 0 && paidTopups == 0 && self.CreatedAt >= common.GetTimestamp()-7*86400, "legacy_quota": self.AffQuota, "direct_rate": common.AffDirectRate, "parent_rate": common.AffParentRate, "minimum_cents": model.AffWithdrawalMinimumCents(publicClientIP(c))}})
 }
 
 func PostAffBackfill(c *gin.Context) {
@@ -335,7 +335,7 @@ func PostAffWithdrawal(c *gin.Context) {
 		common.ApiErrorT(c, "Payout account required")
 		return
 	}
-	row, err := model.CreateAffWithdrawal(c.GetInt("id"), req.AmountCents, "payout", &account)
+	row, err := model.CreateAffWithdrawal(c.GetInt("id"), req.AmountCents, "payout", &account, publicClientIP(c))
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -351,7 +351,7 @@ func PostAffConvert(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	row, err := model.CreateAffWithdrawal(c.GetInt("id"), req.AmountCents, "convert", nil)
+	row, err := model.CreateAffWithdrawal(c.GetInt("id"), req.AmountCents, "convert", nil, "")
 	if err != nil {
 		common.ApiError(c, err)
 		return

@@ -183,11 +183,20 @@ func AffAvailableCents(tx *gorm.DB, userID int) (int64, error) {
 	return cents, nil
 }
 
-func CreateAffWithdrawal(userID int, amount int64, kind string, account *AffPayoutAccount) (*AffWithdrawal, error) {
+func AffWithdrawalMinimumCents(ip string) int {
+	if affiliateIPAllowed("AffWithdrawNoMinimumIPs", ip) {
+		return 1
+	}
+	common.OptionMapRWMutex.RLock()
+	defer common.OptionMapRWMutex.RUnlock()
+	return common.AffWithdrawMinimumCents
+}
+
+func CreateAffWithdrawal(userID int, amount int64, kind string, account *AffPayoutAccount, ip string) (*AffWithdrawal, error) {
 	if amount <= 0 || (kind != "payout" && kind != "convert") {
 		return nil, errors.New("invalid amount or kind")
 	}
-	if kind == "payout" && amount < int64(common.AffWithdrawMinimumCents) {
+	if kind == "payout" && amount < int64(AffWithdrawalMinimumCents(ip)) {
 		return nil, errors.New("below withdrawal minimum")
 	}
 	if kind == "payout" && account == nil {
@@ -447,14 +456,18 @@ func FindAffByDownload(ip string, now int64) (string, error) {
 	return row.Code, err
 }
 
-func AffRegister(user *User, inviterID int, source, ip, deviceID string) (bool, error) {
-	now := common.GetTimestamp()
+func affiliateIPAllowed(optionKey, ip string) bool {
 	common.OptionMapRWMutex.RLock()
-	exemptIPs := common.OptionMap["AffRegistrationExemptIPs"]
+	exemptIPs := common.OptionMap[optionKey]
 	common.OptionMapRWMutex.RUnlock()
-	riskExempt := ip != "" && slices.ContainsFunc(strings.Split(exemptIPs, ","), func(allowed string) bool {
+	return ip != "" && slices.ContainsFunc(strings.Split(exemptIPs, ","), func(allowed string) bool {
 		return strings.TrimSpace(allowed) == ip
 	})
+}
+
+func AffRegister(user *User, inviterID int, source, ip, deviceID string) (bool, error) {
+	now := common.GetTimestamp()
+	riskExempt := affiliateIPAllowed("AffRegistrationExemptIPs", ip)
 	deviceID = strings.TrimSpace(deviceID)
 	if len(deviceID) > 128 {
 		deviceID = ""
