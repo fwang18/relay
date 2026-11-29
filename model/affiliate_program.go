@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -448,6 +449,12 @@ func FindAffByDownload(ip string, now int64) (string, error) {
 
 func AffRegister(user *User, inviterID int, source, ip, deviceID string) (bool, error) {
 	now := common.GetTimestamp()
+	common.OptionMapRWMutex.RLock()
+	exemptIPs := common.OptionMap["AffRegistrationExemptIPs"]
+	common.OptionMapRWMutex.RUnlock()
+	riskExempt := ip != "" && slices.ContainsFunc(strings.Split(exemptIPs, ","), func(allowed string) bool {
+		return strings.TrimSpace(allowed) == ip
+	})
 	deviceID = strings.TrimSpace(deviceID)
 	if len(deviceID) > 128 {
 		deviceID = ""
@@ -482,7 +489,7 @@ func AffRegister(user *User, inviterID int, source, ip, deviceID string) (bool, 
 					return err
 				}
 			}
-			abnormal = ipCount >= limit || deviceCount >= limit
+			abnormal = !riskExempt && (ipCount >= limit || deviceCount >= limit)
 			if !abnormal {
 				user.Quota = common.QuotaForNewUser
 			}

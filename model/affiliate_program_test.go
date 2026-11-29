@@ -224,6 +224,42 @@ func TestAffiliateAbnormalRegistrationSkipsAllSignupRewards(t *testing.T) {
 	assert.Zero(t, storedInviter.AffQuota)
 }
 
+func TestAffiliateRegistrationRiskExemptionMatchesExactIP(t *testing.T) {
+	truncateTables(t)
+	oldOptions := common.OptionMap
+	oldBonus, oldLimit := common.QuotaForNewUser, common.AffFreeRegistrationLimit
+	common.OptionMap = map[string]string{"AffRegistrationExemptIPs": "203.0.113.8"}
+	common.QuotaForNewUser, common.AffFreeRegistrationLimit = 1000000, 1
+	t.Cleanup(func() {
+		common.OptionMap = oldOptions
+		common.QuotaForNewUser, common.AffFreeRegistrationLimit = oldBonus, oldLimit
+	})
+
+	inviter := affiliateTestUser(t, 8650, 0)
+	register := func(name, ip string, wantAbnormal bool) {
+		t.Helper()
+		user := &User{Username: name, Password: "password123", Status: common.UserStatusEnabled}
+		abnormal, err := AffRegister(user, inviter.Id, "download", ip, "shared-device")
+		require.NoError(t, err)
+		assert.Equal(t, wantAbnormal, abnormal)
+		if wantAbnormal {
+			assert.Zero(t, user.Quota)
+		} else {
+			assert.Equal(t, common.QuotaForNewUser, user.Quota)
+		}
+		var registration AffRegistration
+		require.NoError(t, DB.Where("user_id = ?", user.Id).First(&registration).Error)
+		assert.Equal(t, wantAbnormal, registration.Abnormal)
+		assert.Equal(t, "download", registration.Source)
+		assert.Equal(t, inviter.Id, registration.InviterId)
+	}
+
+	register("risk_ip_first", "203.0.113.8", false)
+	register("risk_ip_repeat", "203.0.113.8", false)
+	register("risk_nearby_ip", "203.0.113.81", true)
+	register("risk_missing_ip", "", true)
+}
+
 func TestAffiliateInviteGiftAtRegistrationAndBackfill(t *testing.T) {
 	truncateTables(t)
 	oldNew, oldInvitee, oldLimit := common.QuotaForNewUser, common.QuotaForInvitee, common.AffFreeRegistrationLimit
