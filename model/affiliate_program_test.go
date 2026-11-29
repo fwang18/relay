@@ -1,6 +1,8 @@
 package model
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -149,6 +151,41 @@ func TestAffiliateWithdrawalMinimumIsScopedToIP(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, withdrawal.AmountCents)
 	assert.Equal(t, AffPending, withdrawal.Status)
+}
+
+func TestAffiliateWithdrawalNotificationRetriesAndDeduplicates(t *testing.T) {
+	truncateTables(t)
+	require.NoError(t, DB.AutoMigrate(&Option{}))
+	const state = "AffWithdrawalFeishuNotifiedIDs"
+	require.NoError(t, DB.Where(Option{Key: state}).Delete(&Option{}).Error)
+	t.Cleanup(func() { require.NoError(t, DB.Where(Option{Key: state}).Delete(&Option{}).Error) })
+	payout := &AffWithdrawal{Kind: "payout", Status: AffPending, AmountCents: 557}
+	require.NoError(t, DB.Create(payout).Error)
+	require.NoError(t, DB.Create(&AffWithdrawal{Kind: "convert", Status: AffPending, AmountCents: 100}).Error)
+	require.NoError(t, DB.Create(&AffWithdrawal{Kind: "payout", Status: AffWithdrawn, AmountCents: 200}).Error)
+
+	_, err := NotifyPendingAffWithdrawals(context.Background(), func(rows []AffWithdrawalNotice) error {
+		require.Len(t, rows, 1)
+		assert.Equal(t, payout.Id, rows[0].ID)
+		assert.EqualValues(t, 557, rows[0].AmountCents)
+		return errors.New("webhook temporarily unavailable")
+	})
+	require.ErrorContains(t, err, "webhook temporarily unavailable")
+
+	calls := 0
+	deliver := func(rows []AffWithdrawalNotice) error {
+		calls++
+		require.Len(t, rows, 1)
+		assert.Equal(t, payout.Id, rows[0].ID)
+		return nil
+	}
+	sent, err := NotifyPendingAffWithdrawals(context.Background(), deliver)
+	require.NoError(t, err)
+	assert.Equal(t, 1, sent)
+	sent, err = NotifyPendingAffWithdrawals(context.Background(), deliver)
+	require.NoError(t, err)
+	assert.Zero(t, sent)
+	assert.Equal(t, 1, calls)
 }
 
 func TestAffiliateDownloadAttributionWindow(t *testing.T) {
