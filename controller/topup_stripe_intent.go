@@ -57,6 +57,25 @@ func isStripeIntentEnabled() bool {
 		strings.TrimSpace(setting.StripePublishableKey) != ""
 }
 
+// getStripeInlineMinTopup applies a lower minimum only for a trusted client IP.
+func getStripeInlineMinTopup(c *gin.Context) int64 {
+	ip := publicClientIP(c)
+	common.OptionMapRWMutex.RLock()
+	minimum := setting.StripeMinTopUp
+	raw := common.OptionMap["StripeInlineMinTopUpByIP"]
+	common.OptionMapRWMutex.RUnlock()
+
+	if ip != "" && raw != "" {
+		var overrides map[string]int
+		if common.UnmarshalJsonStr(raw, &overrides) == nil {
+			if override := overrides[ip]; override > 0 && override < minimum {
+				minimum = override
+			}
+		}
+	}
+	return stripeMinTopupInDisplayUnits(minimum)
+}
+
 // GetStripeIntentConfig tells the wallet page what it may offer.
 func GetStripeIntentConfig(c *gin.Context) {
 	if !isStripeIntentEnabled() {
@@ -69,7 +88,7 @@ func GetStripeIntentConfig(c *gin.Context) {
 			"publishable_key":    setting.StripePublishableKey,
 			"methods":            enabledStripeIntentMethods(),
 			"crypto_usd_per_cny": setting.StripeCryptoUsdPerCny,
-			"min_topup":          getStripeMinTopup(),
+			"min_topup":          getStripeInlineMinTopup(c),
 			"max_topup":          int64(10000),
 		},
 	})
@@ -125,7 +144,7 @@ func GetStripeIntentQuote(c *gin.Context) {
 		return
 	}
 	amount, err := strconv.ParseInt(c.Query("amount"), 10, 64)
-	if err != nil || amount < getStripeMinTopup() || amount > 10000 {
+	if err != nil || amount < getStripeInlineMinTopup(c) || amount > 10000 {
 		paymentError(c, common.NewMessage("Invalid parameters"))
 		return
 	}
@@ -155,8 +174,8 @@ func RequestStripeIntent(c *gin.Context) {
 		paymentError(c, common.NewMessage("Unsupported payment channel"))
 		return
 	}
-	if req.Amount < getStripeMinTopup() {
-		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": getStripeMinTopup()}))
+	if minimum := getStripeInlineMinTopup(c); req.Amount < minimum {
+		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": minimum}))
 		return
 	}
 	if req.Amount > 10000 {
