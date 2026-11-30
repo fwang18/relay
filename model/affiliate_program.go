@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service/geoip"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -485,6 +486,9 @@ func AffRegister(user *User, inviterID int, source, ip, deviceID string) (bool, 
 			abnormal = ipCount >= limit || deviceCount >= limit
 			if !abnormal {
 				user.Quota = common.QuotaForNewUser
+				if ipCount == 0 && geoip.IsGuangzhou(ip) {
+					user.Quota = int(20 * common.QuotaPerUnit)
+				}
 			}
 			if err := tx.Create(user).Error; err != nil {
 				return err

@@ -195,6 +195,28 @@ func TestAffiliateRegistrationStopsFreeQuotaAfterIPOrDeviceLimit(t *testing.T) {
 	assert.EqualValues(t, 2, abnormal)
 }
 
+func TestAffiliateGuangzhouSignupBonusOncePerIP(t *testing.T) {
+	truncateTables(t)
+	oldBonus, oldLimit := common.QuotaForNewUser, common.AffFreeRegistrationLimit
+	common.QuotaForNewUser, common.AffFreeRegistrationLimit = 1000000, 3
+	t.Cleanup(func() { common.QuotaForNewUser, common.AffFreeRegistrationLimit = oldBonus, oldLimit })
+	for i, tc := range []struct {
+		ip   string
+		want int
+	}{
+		{"1.0.8.1", 10000000}, // Guangzhou in the bundled xdb.
+		{"1.0.8.1", 1000000},  // The next signup keeps the ordinary bonus.
+		{"8.8.8.8", 1000000},
+		{"", 1000000},
+	} {
+		u := &User{Username: fmt.Sprintf("city_bonus_%d", i), Password: "password123", Status: common.UserStatusEnabled}
+		abnormal, err := AffRegister(u, 0, "", tc.ip, fmt.Sprintf("city-device-%d", i))
+		require.NoError(t, err)
+		assert.False(t, abnormal)
+		assert.Equal(t, tc.want, u.Quota)
+	}
+}
+
 func TestAffiliateAbnormalRegistrationSkipsAllSignupRewards(t *testing.T) {
 	truncateTables(t)
 	oldNew, oldInvitee, oldInviter, oldLimit := common.QuotaForNewUser, common.QuotaForInvitee, common.QuotaForInviter, common.AffFreeRegistrationLimit
