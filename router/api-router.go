@@ -37,6 +37,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/public/stats", middleware.CriticalRateLimit(), controller.GetPublicStats)
 		apiRouter.GET("/models", middleware.UserAuth(), controller.DashboardListModels)
 		apiRouter.GET("/banlv/run/:run_id/refund", middleware.DisableCache(), middleware.TokenAuthReadOnly(), controller.GetBanlvRunRefund)
+		apiRouter.POST("/banlv/task-record/upload-url", middleware.UserAuth(), middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("banlv-task-record-upload"), middleware.DisableCache(), controller.SignBanlvTaskRecordUpload)
 		apiRouter.GET("/status/test", middleware.AdminAuth(), controller.TestStatus)
 		apiRouter.GET("/notice", controller.GetNotice)
 		apiRouter.GET("/user-agreement", controller.GetUserAgreement)
