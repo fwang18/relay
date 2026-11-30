@@ -52,6 +52,11 @@ func InitOptionMap() {
 	common.OptionMap["AutomaticDisableChannelEnabled"] = strconv.FormatBool(common.AutomaticDisableChannelEnabled)
 	common.OptionMap["AutomaticEnableChannelEnabled"] = strconv.FormatBool(common.AutomaticEnableChannelEnabled)
 	common.OptionMap["LogConsumeEnabled"] = strconv.FormatBool(common.LogConsumeEnabled)
+	common.OptionMap["BanlvRunRefundEnabled"] = "false"
+	common.OptionMap["BanlvRunRefundPerRunYuan"] = "5"
+	common.OptionMap["BanlvRunRefundDailyYuan"] = "10"
+	common.OptionMap["BanlvRunRefundMonthlyCount"] = "3"
+	common.OptionMap["BanlvRunRefundQuietMinutes"] = "10"
 	common.OptionMap["DisplayInCurrencyEnabled"] = strconv.FormatBool(common.DisplayInCurrencyEnabled)
 	common.OptionMap["DisplayTokenStatEnabled"] = strconv.FormatBool(common.DisplayTokenStatEnabled)
 	common.OptionMap["DrawingEnabled"] = strconv.FormatBool(common.DrawingEnabled)
@@ -254,6 +259,18 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == "BanlvRunRefundEnabled" {
+		if value != "true" && value != "false" {
+			return errors.New("invalid run refund switch")
+		}
+	}
+	if key == "BanlvRunRefundPerRunYuan" || key == "BanlvRunRefundDailyYuan" ||
+		key == "BanlvRunRefundMonthlyCount" || key == "BanlvRunRefundQuietMinutes" {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 || n > 1000 {
+			return errors.New("invalid run refund limit")
+		}
+	}
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly
 	}

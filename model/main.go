@@ -361,6 +361,7 @@ func migrateDB() error {
 		&AffDownload{},
 		&AffRegistration{},
 		&AffRegistrationGate{},
+		&RunRefund{},
 		&QuotaData{},
 		&Task{},
 		&TaskPlugin{},

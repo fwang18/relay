@@ -88,6 +88,10 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	tokenId := c.GetInt("token_id")
 	userGroup := c.GetString("group")
 	other := model.NewLogOther()
+	model.AppendBanlvRunID(c, other)
+	if model.BanlvRunID(c) != "" && c.Request.Context().Err() != nil {
+		other.SetPublic("client_gone", true)
+	}
 	if c.Request != nil && c.Request.URL != nil {
 		other.SetPublic("request_path", c.Request.URL.Path)
 	}
