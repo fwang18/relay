@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/boombuler/barcode"
 	"github.com/boombuler/barcode/qr"
@@ -22,6 +23,13 @@ var sharedAddressSpace = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRM
 
 func publicClientIP(c *gin.Context) string {
 	ip := net.ParseIP(c.ClientIP())
+	if c.GetHeader("X-Banlv-Gateway-User-ID") != "" || c.GetHeader("X-Banlv-Client-IP-Signature") != "" {
+		signed, ok := middleware.GatewayClientIP(c)
+		if !ok {
+			return ""
+		}
+		ip = net.ParseIP(signed)
+	}
 	// 100.64.0.0/10 是云平台入口代理常用的运营商级 NAT 网段，多人共用，不能当用户 IP 做归因或限赠。
 	if ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || sharedAddressSpace.Contains(ip) {
 		return ""

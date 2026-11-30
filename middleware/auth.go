@@ -587,6 +587,10 @@ func TokenAuth() func(c *gin.Context) {
 			}
 			return
 		}
+		if !gatewayUserMatchesToken(c, token.UserId) {
+			abortWithOpenAiMessage(c, http.StatusForbidden, "gateway account mismatch")
+			return
+		}
 
 		allowIps := token.GetIpLimits()
 		if len(allowIps) > 0 {
