@@ -57,6 +57,8 @@ func InitOptionMap() {
 	common.OptionMap["BanlvGatewayAllowUserIDs"] = ""
 	common.OptionMap["BanlvGatewayAllowGroups"] = ""
 	common.OptionMap["BanlvGatewayExcludeUserIDs"] = ""
+	common.OptionMap["BanlvGatewayRegions"] = "CN"
+	common.OptionMap["BanlvGatewayRegionUnknown"] = "on"
 	common.OptionMap["BanlvRunRefundPerRunYuan"] = "5"
 	common.OptionMap["BanlvRunRefundDailyYuan"] = "10"
 	common.OptionMap["BanlvRunRefundMonthlyCount"] = "3"

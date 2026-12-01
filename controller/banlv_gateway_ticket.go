@@ -1,17 +1,21 @@
 package controller
 
 import (
+	"cmp"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/geoip"
 	"github.com/gin-gonic/gin"
 )
 
@@ -67,19 +71,21 @@ func IssueBanlvGatewayTicket(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "code": "GATEWAY_UNAVAILABLE"})
 		return
 	}
-	common.OptionMapRWMutex.RLock()
-	groupsConfigured := common.OptionMap["BanlvGatewayMode"] == "allowlist" && common.OptionMap["BanlvGatewayAllowGroups"] != ""
-	common.OptionMapRWMutex.RUnlock()
+	policy := currentBanlvGatewayConfig()
 	group := ""
-	if groupsConfigured {
+	if policy.AllowGroups != "" {
 		group, err = model.GetUserGroup(identity.UserID, false)
 		if err != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "code": "GATEWAY_POLICY_UNAVAILABLE"})
 			return
 		}
 	}
+	region := geoip.RegionCode(publicClientIP(c))
+	connection := banlvGatewayPolicy(policy, identity.UserID, group, region)
+	// The full client address is deliberately left out of this line.
+	logger.LogInfo(c, fmt.Sprintf("banlv gateway decision: user=%d region=%s enabled=%t", identity.UserID, cmp.Or(region, "unknown"), connection.Enabled))
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
 		"ticket": ticket, "expires_at": expires,
-		"remote_connection": currentBanlvGatewayPolicy(identity.UserID, group),
+		"remote_connection": connection,
 	}})
 }

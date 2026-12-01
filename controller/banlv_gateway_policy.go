@@ -21,29 +21,43 @@ func listContains(raw, item string) bool {
 	return false
 }
 
-func banlvGatewayPolicy(mode, allowedIDs, allowedGroups, excludedIDs string, userID int, group string) banlvRemoteConnection {
+type banlvGatewayConfig struct {
+	Mode, AllowUserIDs, AllowGroups, ExcludeUserIDs string
+	// Regions lists the region codes that use the gateway; empty means no
+	// region filter. RegionUnknown "off" closes it when the region is unknown.
+	Regions, RegionUnknown string
+}
+
+// banlvGatewayPolicy decides, in order: exclusion list, kill switch, allow
+// list, allowlist mode, then the client's region.
+func banlvGatewayPolicy(cfg banlvGatewayConfig, userID int, group, region string) banlvRemoteConnection {
 	id := strconv.Itoa(userID)
-	if listContains(excludedIDs, id) {
-		return banlvRemoteConnection{}
-	}
 	var enabled bool
-	switch mode {
-	case "all", "":
+	switch {
+	case listContains(cfg.ExcludeUserIDs, id):
+	case cfg.Mode != "all" && cfg.Mode != "" && cfg.Mode != "allowlist":
+	case listContains(cfg.AllowUserIDs, id) || (group != "" && listContains(cfg.AllowGroups, group)):
 		enabled = true
-	case "allowlist":
-		enabled = listContains(allowedIDs, id) || (group != "" && listContains(allowedGroups, group))
+	case cfg.Mode == "allowlist":
+	case strings.TrimSpace(strings.ReplaceAll(cfg.Regions, ",", "")) == "":
+		enabled = true
+	case region == "":
+		enabled = !strings.EqualFold(strings.TrimSpace(cfg.RegionUnknown), "off")
+	default:
+		enabled = listContains(strings.ToUpper(cfg.Regions), region)
 	}
 	return banlvRemoteConnection{Visible: enabled, Enabled: enabled}
 }
 
-func currentBanlvGatewayPolicy(userID int, group string) banlvRemoteConnection {
+func currentBanlvGatewayConfig() banlvGatewayConfig {
 	common.OptionMapRWMutex.RLock()
 	defer common.OptionMapRWMutex.RUnlock()
-	return banlvGatewayPolicy(
-		common.OptionMap["BanlvGatewayMode"],
-		common.OptionMap["BanlvGatewayAllowUserIDs"],
-		common.OptionMap["BanlvGatewayAllowGroups"],
-		common.OptionMap["BanlvGatewayExcludeUserIDs"],
-		userID, group,
-	)
+	return banlvGatewayConfig{
+		Mode:           common.OptionMap["BanlvGatewayMode"],
+		AllowUserIDs:   common.OptionMap["BanlvGatewayAllowUserIDs"],
+		AllowGroups:    common.OptionMap["BanlvGatewayAllowGroups"],
+		ExcludeUserIDs: common.OptionMap["BanlvGatewayExcludeUserIDs"],
+		Regions:        common.OptionMap["BanlvGatewayRegions"],
+		RegionUnknown:  common.OptionMap["BanlvGatewayRegionUnknown"],
+	}
 }
