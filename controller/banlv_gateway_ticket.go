@@ -68,7 +68,7 @@ func IssueBanlvGatewayTicket(c *gin.Context) {
 		return
 	}
 	common.OptionMapRWMutex.RLock()
-	groupsConfigured := common.OptionMap["BanlvGatewayAllowGroups"] != ""
+	groupsConfigured := common.OptionMap["BanlvGatewayMode"] == "allowlist" && common.OptionMap["BanlvGatewayAllowGroups"] != ""
 	common.OptionMapRWMutex.RUnlock()
 	group := ""
 	if groupsConfigured {
