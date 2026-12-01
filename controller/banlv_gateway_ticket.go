@@ -14,6 +14,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service/geoip"
 	"github.com/gin-gonic/gin"
@@ -46,6 +47,9 @@ func IssueBanlvGatewayTicket(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	identity, ok := requireBrowserSession(c)
 	if !ok {
+		return
+	}
+	if !middleware.AllowSessionRenewal(c, identity.UserID) {
 		return
 	}
 	var input struct {

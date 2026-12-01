@@ -31,6 +31,7 @@ var (
 	ErrUserSessionRefreshInvalid        = errors.New("user session refresh token is invalid")
 	ErrUserSessionRefreshRace           = errors.New("user session refresh is already in progress")
 	ErrUserSessionRefreshReuse          = errors.New("user session refresh token was reused")
+	ErrUserSessionRefreshRateLimited    = errors.New("user session refresh rate limit reached")
 	ErrUserSessionLimit                 = errors.New("active user session limit reached")
 	ErrUserSessionIssuanceLimit         = errors.New("user session issuance limit reached")
 	errUserSessionCacheObservationStale = errors.New("user session cache observation is stale")
@@ -471,6 +472,12 @@ func ListActiveUserSessions(userID int, currentSID string, now int64) ([]UserSes
 // recognized previous digest outside its grace window is treated as reuse;
 // an unknown secret never revokes the victim session.
 func RotateUserSessionRefresh(userID int, sid, presentedHash, nextHash string, now int64, grace time.Duration) (*UserSession, error) {
+	return RotateUserSessionRefreshWithLimit(userID, sid, presentedHash, nextHash, now, grace, nil)
+}
+
+// RotateUserSessionRefreshWithLimit checks the budget once a current or
+// grace-period digest matches, before rotating or recovering a credential.
+func RotateUserSessionRefreshWithLimit(userID int, sid, presentedHash, nextHash string, now int64, grace time.Duration, allow func(userID int) bool) (*UserSession, error) {
 	if userID <= 0 || sid == "" || presentedHash == "" || nextHash == "" || hmac.Equal([]byte(presentedHash), []byte(nextHash)) {
 		return nil, ErrUserSessionInvalid
 	}
@@ -491,7 +498,18 @@ func RotateUserSessionRefresh(userID int, sid, presentedHash, nextHash string, n
 			return nil, ErrUserSessionInactive
 		}
 
-		if hmac.Equal([]byte(session.RefreshHash), []byte(presentedHash)) {
+		isCurrent := hmac.Equal([]byte(session.RefreshHash), []byte(presentedHash))
+		if !isCurrent && (session.PreviousRefreshHash == "" || !hmac.Equal([]byte(session.PreviousRefreshHash), []byte(presentedHash))) {
+			return nil, ErrUserSessionRefreshInvalid
+		}
+		if allow != nil && (isCurrent || now <= session.PreviousValidUntil) {
+			if !allow(userID) {
+				return nil, ErrUserSessionRefreshRateLimited
+			}
+			// A compare-and-swap retry belongs to the same request.
+			allow = nil
+		}
+		if isCurrent {
 			result := DB.Model(&UserSession{}).
 				Where("sid = ? AND user_id = ? AND status = ? AND revoked_at = ? AND expires_at > ? AND refresh_hash = ?",
 					sid, userID, UserSessionStatusActive, 0, now, presentedHash).
@@ -525,9 +543,6 @@ func RotateUserSessionRefresh(userID int, sid, presentedHash, nextHash string, n
 			return &session, nil
 		}
 
-		if session.PreviousRefreshHash == "" || !hmac.Equal([]byte(session.PreviousRefreshHash), []byte(presentedHash)) {
-			return nil, ErrUserSessionRefreshInvalid
-		}
 		if now <= session.PreviousValidUntil {
 			return &session, ErrUserSessionRefreshRace
 		}

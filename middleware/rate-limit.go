@@ -15,6 +15,13 @@ import (
 
 const redisRateLimitNamespace = "rateLimit:v2"
 
+const (
+	sessionRenewalWindowSeconds = 20 * 60
+	sessionRenewalIPLimit       = 200
+	sessionRenewalAccountLimit  = 30
+	sessionRenewalMark          = "session-renewal"
+)
+
 // Redis rate limiting intentionally uses a fixed window. The single Lua script
 // makes increment, expiry, and the limit decision atomic, while retaining the
 // simple fixed-window behavior: traffic at a window boundary can burst up to
@@ -194,6 +201,30 @@ func CriticalRateLimit() func(c *gin.Context) {
 	return defNext
 }
 
+// SessionRenewalIPRateLimit protects the refresh and gateway ticket handlers
+// before they authenticate, using a budget separate from login and payments.
+func SessionRenewalIPRateLimit() gin.HandlerFunc {
+	if !common.CriticalRateLimitEnable {
+		return defNext
+	}
+	return rateLimitFactory(sessionRenewalIPLimit, sessionRenewalWindowSeconds, sessionRenewalMark+":")
+}
+
+// AllowSessionRenewal applies the shared account budget after the handler
+// authenticates the credential. It writes and aborts the response on failure.
+func AllowSessionRenewal(c *gin.Context, userID int) bool {
+	if !common.CriticalRateLimitEnable {
+		return true
+	}
+	if common.RedisEnabled {
+		userRedisRateLimiter(c, sessionRenewalAccountLimit, sessionRenewalWindowSeconds, redisUserRateLimitKey(sessionRenewalMark, userID))
+	} else {
+		inMemoryRateLimiter.Init(common.RateLimitKeyExpirationDuration)
+		userMemoryRateLimiter(c, sessionRenewalAccountLimit, sessionRenewalWindowSeconds, sessionRenewalMark, userID)
+	}
+	return !c.IsAborted()
+}
+
 // AffPublicRateLimit limits the anonymous invitation endpoints per IP, in a
 // bucket of its own so that they never consume the register/login budget.
 func AffPublicRateLimit() func(c *gin.Context) {
@@ -246,11 +277,14 @@ func userRateLimitFactory(maxRequestNum int, duration int64, mark string) func(c
 			c.Abort()
 			return
 		}
-		key := fmt.Sprintf("%s:user:%d", mark, userID)
-		if !inMemoryRateLimiter.Request(key, maxRequestNum, duration) {
-			writeRateLimited(c, duration)
-			return
-		}
+		userMemoryRateLimiter(c, maxRequestNum, duration, mark, userID)
+	}
+}
+
+func userMemoryRateLimiter(c *gin.Context, maxRequestNum int, duration int64, mark string, userID int) {
+	key := fmt.Sprintf("%s:user:%d", mark, userID)
+	if !inMemoryRateLimiter.Request(key, maxRequestNum, duration) {
+		writeRateLimited(c, duration)
 	}
 }
 

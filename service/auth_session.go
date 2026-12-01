@@ -232,6 +232,10 @@ func advanceCurrentSessionToVersion(identity AuthIdentity, nextUserAuthVersion i
 }
 
 func RefreshLoginSession(rawRefreshToken, expectedSID, ip, userAgent string) (*AuthBundle, *model.User, error) {
+	return RefreshLoginSessionWithLimit(rawRefreshToken, expectedSID, ip, userAgent, nil)
+}
+
+func RefreshLoginSessionWithLimit(rawRefreshToken, expectedSID, ip, userAgent string, allow func(userID int) bool) (*AuthBundle, *model.User, error) {
 	sid, secret, ok := splitRefreshToken(rawRefreshToken)
 	if !ok {
 		return nil, nil, ErrRefreshTokenInvalid
@@ -263,7 +267,7 @@ func RefreshLoginSession(rawRefreshToken, expectedSID, ip, userAgent string) (*A
 		return nil, nil, ErrLoginSessionRevoked
 	}
 	nextSecret := deriveNextRefreshSecret(sid, secret)
-	rotated, err := model.RotateUserSessionRefresh(session.UserID, sid, hashRefreshSecret(secret), hashRefreshSecret(nextSecret), time.Now().Unix(), RefreshReplayWindow)
+	rotated, err := model.RotateUserSessionRefreshWithLimit(session.UserID, sid, hashRefreshSecret(secret), hashRefreshSecret(nextSecret), time.Now().Unix(), RefreshReplayWindow, allow)
 	if err != nil {
 		if errors.Is(err, model.ErrUserSessionRefreshRace) && rotated != nil &&
 			hashRefreshSecret(nextSecret) == rotated.RefreshHash {
@@ -362,8 +366,8 @@ func ClearRefreshCookie(c *gin.Context) {
 // /api/user/auth, so a page at / cannot tell whether a login session exists;
 // without this hint the frontend has to POST /api/user/auth/refresh on every
 // cold boot just to learn that an anonymous visitor is anonymous. That request
-// is guaranteed to 401 and still consumes a slot of the IP-keyed
-// CriticalRateLimit budget shared by everyone behind the same address.
+// would return 401 and still consume a slot of the IP-keyed session renewal
+// budget shared by everyone behind the same address.
 //
 // The value is the constant "1" and carries no credential: it states that a
 // Refresh Cookie was issued, never who for. Authorization still derives solely
