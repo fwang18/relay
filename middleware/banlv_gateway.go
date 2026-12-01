@@ -17,7 +17,12 @@ import (
 // closed in token-authenticated model requests.
 func GatewayClientIP(c *gin.Context) (string, bool) {
 	rawUser := c.GetHeader("X-Banlv-Gateway-User-ID")
-	rawIP := c.GetHeader("X-Real-IP")
+	// The hosting edge rewrites X-Real-IP with the gateway's own address, so the
+	// gateway also sends the client address in a header of its own.
+	rawIP := c.GetHeader("X-Banlv-Client-IP")
+	if rawIP == "" {
+		rawIP = c.GetHeader("X-Real-IP")
+	}
 	rawTime := c.GetHeader("X-Banlv-Client-IP-Time")
 	rawMAC := c.GetHeader("X-Banlv-Client-IP-Signature")
 	if rawUser == "" && rawTime == "" && rawMAC == "" {
@@ -49,6 +54,19 @@ func GatewayClientIP(c *gin.Context) (string, bool) {
 		return "", false
 	}
 	return ip.String(), true
+}
+
+// GatewayRealIP makes a proven gateway client address the request's peer, so
+// rate limits, logs and token IP rules see the user and not the shared gateway.
+func GatewayRealIP() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if ip, ok := GatewayClientIP(c); ok {
+			c.Request.RemoteAddr = net.JoinHostPort(ip, "0")
+			c.Request.Header.Del("X-Forwarded-For")
+			c.Request.Header.Set("X-Real-IP", ip)
+		}
+		c.Next()
+	}
 }
 
 func hasGatewayProof(c *gin.Context) bool {

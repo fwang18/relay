@@ -220,6 +220,7 @@ func main() {
 		return
 	}
 	server.Use(middleware.PanicRecover())
+	server.Use(middleware.GatewayRealIP())
 	// This will cause SSE not to work!!!
 	//server.Use(gzip.Gzip(gzip.DefaultCompression))
 	server.Use(middleware.RequestId())
