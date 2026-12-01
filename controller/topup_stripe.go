@@ -448,7 +448,10 @@ func getStripePayMoney(amount float64, group string) float64 {
 }
 
 func getStripeMinTopup() int64 {
-	minTopup := setting.StripeMinTopUp
+	return stripeMinTopupInDisplayUnits(setting.StripeMinTopUp)
+}
+
+func stripeMinTopupInDisplayUnits(minTopup int) int64 {
 	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
 		minTopup = minTopup * int(common.QuotaPerUnit)
 	}

@@ -5,11 +5,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -125,6 +127,54 @@ func TestStripeIntentStatusOnlyForOrderOwner(t *testing.T) {
 	assert.JSONEq(t, `{"message":"success","data":{"trade_no":"ref_order1","status":"pending","money":10,"method":"wechat_pay"}}`, call(7, "ref_order1"))
 	assert.Contains(t, call(8, "ref_order1"), `"message":"error"`)
 	assert.Contains(t, call(7, "ref_nope"), `"message":"error"`)
+}
+
+func TestStripeIntentMinimumIsScopedToTrustedClientIP(t *testing.T) {
+	setupStripeIntentTest(t)
+	oldOptions := common.OptionMap
+	oldMinimum, oldDiscount, oldFees := setting.StripeMinTopUp, setting.StripeTopUpDiscountCny, setting.StripeFeeRates
+	oldSecret, oldPublishable, oldWebhook, oldMethods := setting.StripeApiSecret, setting.StripePublishableKey, setting.StripeWebhookSecret, setting.StripeInlineMethods
+	payment := operation_setting.GetPaymentSetting()
+	oldCompliance, oldComplianceVersion := payment.ComplianceConfirmed, payment.ComplianceTermsVersion
+	t.Cleanup(func() {
+		common.OptionMap = oldOptions
+		setting.StripeMinTopUp, setting.StripeTopUpDiscountCny, setting.StripeFeeRates = oldMinimum, oldDiscount, oldFees
+		setting.StripeApiSecret, setting.StripePublishableKey, setting.StripeWebhookSecret, setting.StripeInlineMethods = oldSecret, oldPublishable, oldWebhook, oldMethods
+		payment.ComplianceConfirmed, payment.ComplianceTermsVersion = oldCompliance, oldComplianceVersion
+	})
+	common.OptionMap = map[string]string{"StripeInlineMinTopUpByIP": `{"203.0.113.8":5}`}
+	setting.StripeMinTopUp, setting.StripeTopUpDiscountCny, setting.StripeFeeRates = 50, .1, nil
+	setting.StripeApiSecret, setting.StripePublishableKey, setting.StripeWebhookSecret, setting.StripeInlineMethods = "sk_test_local", "pk_test_local", "whsec_local", "wechat_pay"
+	payment.ComplianceConfirmed, payment.ComplianceTermsVersion = true, operation_setting.CurrentComplianceTermsVersion
+
+	router := gin.New()
+	require.NoError(t, router.SetTrustedProxies([]string{"2001:db8::/32"}))
+	router.GET("/config", GetStripeIntentConfig)
+	router.GET("/info", GetTopUpInfo)
+	router.GET("/quote", GetStripeIntentQuote)
+	router.POST("/intent", RequestStripeIntent)
+	call := func(method, path, peer, forwarded, body string) string {
+		t.Helper()
+		request := httptest.NewRequest(method, path, strings.NewReader(body))
+		request.RemoteAddr = peer
+		request.Header.Set("X-Forwarded-For", forwarded)
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		require.Equal(t, http.StatusOK, recorder.Code)
+		return recorder.Body.String()
+	}
+
+	const proxy = "[2001:db8::1]:443"
+	const allowed = "203.0.113.8"
+	const other = "203.0.113.81"
+	assert.Contains(t, call(http.MethodGet, "/config", proxy, allowed, ""), `"min_topup":5,`)
+	assert.Contains(t, call(http.MethodGet, "/info", proxy, allowed, ""), `"stripe_inline_min_topup":5`)
+	assert.Contains(t, call(http.MethodGet, "/config", other+":443", allowed, ""), `"min_topup":50`)
+	assert.Contains(t, call(http.MethodGet, "/quote?amount=5", proxy, allowed, ""), `"charge_amount":490`)
+	assert.Contains(t, call(http.MethodGet, "/quote?amount=4", proxy, allowed, ""), `"message":"error"`)
+	assert.Contains(t, call(http.MethodGet, "/quote?amount=5", proxy, other, ""), `"message":"error"`)
+	assert.Contains(t, call(http.MethodPost, "/intent", proxy, allowed, `{"amount":5,"method":"wechat_pay"}`), "User does not exist")
+	assert.Contains(t, call(http.MethodPost, "/intent", proxy, other, `{"amount":5,"method":"wechat_pay"}`), "cannot be less than 50")
 }
 
 func TestStripeIntentChargePassesStripeFeeToPayer(t *testing.T) {

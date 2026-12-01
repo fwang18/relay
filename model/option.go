@@ -164,8 +164,11 @@ func InitOptionMap() {
 	common.OptionMap["AffParentRate"] = strconv.Itoa(common.AffParentRate)
 	common.OptionMap["AffCoolingDays"] = strconv.Itoa(common.AffCoolingDays)
 	common.OptionMap["AffWithdrawMinimumCents"] = strconv.Itoa(common.AffWithdrawMinimumCents)
+	common.OptionMap["AffWithdrawNoMinimumIPs"] = ""
 	common.OptionMap["AffDownloadWindowHours"] = strconv.Itoa(common.AffDownloadWindowHours)
 	common.OptionMap["AffFreeRegistrationLimit"] = strconv.Itoa(common.AffFreeRegistrationLimit)
+	common.OptionMap["AffRegistrationExemptIPs"] = ""
+	common.OptionMap["StripeInlineMinTopUpByIP"] = "{}"
 	common.OptionMap["BanlvDownloadMacURL"] = common.BanlvDownloadMacURL
 	common.OptionMap["BanlvDownloadWinURL"] = common.BanlvDownloadWinURL
 	common.OptionMap["QuotaRemindEnabled"] = strconv.FormatBool(common.QuotaRemindEnabled)
