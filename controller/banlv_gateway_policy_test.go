@@ -5,8 +5,8 @@ import "testing"
 func TestBanlvGatewayPolicy(t *testing.T) {
 	tests := []struct {
 		name, mode, allowedIDs, allowedGroups, excludedIDs, group string
-		userID int
-		want bool
+		userID                                                    int
+		want                                                      bool
 	}{
 		{"all opens for ordinary user", "all", "", "", "", "default", 7, true},
 		{"allowlist opens for listed user", "allowlist", "7", "", "", "default", 7, true},

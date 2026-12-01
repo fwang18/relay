@@ -63,3 +63,17 @@ func gatewayUserMatchesToken(c *gin.Context, userID int) bool {
 	claimed, err := strconv.Atoi(c.GetHeader("X-Banlv-Gateway-User-ID"))
 	return valid && err == nil && claimed == userID
 }
+
+func gatewaySiteUserMatches(c *gin.Context, userID int) bool {
+	if !hasGatewayProof(c) {
+		return true
+	}
+	// Ticket issuance itself is an anonymous gateway route, so the gateway
+	// signs uid=0 before the browser session is checked by the handler.
+	if c.Request.Method == "POST" && c.Request.URL.Path == "/api/user/gateway-ticket" &&
+		c.GetHeader("X-Banlv-Gateway-User-ID") == "0" {
+		_, valid := GatewayClientIP(c)
+		return valid
+	}
+	return gatewayUserMatchesToken(c, userID)
+}
