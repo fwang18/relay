@@ -53,6 +53,10 @@ func InitOptionMap() {
 	common.OptionMap["AutomaticEnableChannelEnabled"] = strconv.FormatBool(common.AutomaticEnableChannelEnabled)
 	common.OptionMap["LogConsumeEnabled"] = strconv.FormatBool(common.LogConsumeEnabled)
 	common.OptionMap["BanlvRunRefundEnabled"] = "false"
+	common.OptionMap["BanlvGatewayMode"] = "all"
+	common.OptionMap["BanlvGatewayAllowUserIDs"] = ""
+	common.OptionMap["BanlvGatewayAllowGroups"] = ""
+	common.OptionMap["BanlvGatewayExcludeUserIDs"] = ""
 	common.OptionMap["BanlvRunRefundPerRunYuan"] = "5"
 	common.OptionMap["BanlvRunRefundDailyYuan"] = "10"
 	common.OptionMap["BanlvRunRefundMonthlyCount"] = "3"

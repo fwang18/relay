@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 )
 
@@ -66,5 +67,19 @@ func IssueBanlvGatewayTicket(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "code": "GATEWAY_UNAVAILABLE"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"ticket": ticket, "expires_at": expires}})
+	common.OptionMapRWMutex.RLock()
+	groupsConfigured := common.OptionMap["BanlvGatewayMode"] == "allowlist" && common.OptionMap["BanlvGatewayAllowGroups"] != ""
+	common.OptionMapRWMutex.RUnlock()
+	group := ""
+	if groupsConfigured {
+		group, err = model.GetUserGroup(identity.UserID, false)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "code": "GATEWAY_POLICY_UNAVAILABLE"})
+			return
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
+		"ticket": ticket, "expires_at": expires,
+		"remote_connection": currentBanlvGatewayPolicy(identity.UserID, group),
+	}})
 }

@@ -58,6 +58,10 @@ func authHelper(c *gin.Context, minRole int) {
 		writeDashboardAuthError(c, err)
 		return
 	}
+	if !gatewaySiteUserMatches(c, user.Id) {
+		abortWithWebMessage(c, http.StatusForbidden, "GATEWAY_ACCOUNT_MISMATCH", common.NewMessage("Gateway account mismatch"))
+		return
+	}
 	if user.Status != common.UserStatusEnabled {
 		abortWithWebMessage(c, http.StatusUnauthorized, "AUTH_USER_DISABLED", common.NewMessage("User has been banned"))
 		return
