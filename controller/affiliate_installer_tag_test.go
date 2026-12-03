@@ -37,7 +37,15 @@ func windowsInstallerFixture(signed bool) []byte {
 	return binaryData
 }
 
-func TestWindowsAffiliateInstallerDownload(t *testing.T) {
+func macImageFixture(placeholderAt ...int) []byte {
+	image := bytes.Repeat([]byte{0xA5}, 4096)
+	for _, offset := range placeholderAt {
+		copy(image[offset:], banlvMacPlaceholder)
+	}
+	return image
+}
+
+func TestAffiliateInstallerDownload(t *testing.T) {
 	inviter, _ := setupSecurityEnrollmentTest(t)
 	require.NoError(t, model.DB.Model(inviter).Update("aff_code", "Ab12").Error)
 	require.NoError(t, model.DB.AutoMigrate(&model.AffDownload{}))
@@ -46,30 +54,56 @@ func TestWindowsAffiliateInstallerDownload(t *testing.T) {
 	const tag = "BANLVAFF01Ab12____________________________c2f81261"
 	t.Setenv("BANLV_COS_SECRET_ID", "test-id")
 	t.Setenv("BANLV_COS_SECRET_KEY", "test-key")
+	withTag := func(image []byte, offset int) []byte {
+		tagged := bytes.Clone(image)
+		copy(tagged[offset:], tag)
+		return tagged
+	}
+	macImage := macImageFixture(1000)
+	twoCopies := macImageFixture(1000, 3000)
 	for _, test := range []struct {
 		name     string
 		platform string
 		code     string
 		signed   bool
+		body     []byte
+		meta     string
 		status   int
 		fetch    bool
+		want     []byte
 	}{
 		{name: "tagged Windows download", platform: "win", code: "Ab12", status: 200, fetch: true},
 		{name: "signed Windows keeps direct download", platform: "win", code: "Ab12", signed: true, status: 302, fetch: true},
 		{name: "no code keeps direct download", platform: "win", status: 302},
 		{name: "unknown code keeps direct download", platform: "win", code: "None", status: 302},
-		{name: "Mac keeps URL attribution and ordinary filename", platform: "mac", code: "Ab12", status: 302},
+		{name: "Mac without placeholder metadata keeps URL attribution", platform: "mac", code: "Ab12", body: macImage, status: 302, fetch: true},
+		{name: "Mac metadata for another file size keeps URL attribution", platform: "mac", code: "Ab12", body: macImage, meta: "v1;4095;1000:0:50", status: 302, fetch: true},
+		{name: "Mac malformed metadata keeps URL attribution", platform: "mac", code: "Ab12", body: macImage, meta: "v1;4096;1000:10:50", status: 302, fetch: true},
+		{name: "Mac no code keeps direct download", platform: "mac", status: 302},
+		{name: "tagged Mac image", platform: "mac", code: "Ab12", body: macImage, meta: "v1;4096;1000:0:50", status: 200, fetch: true, want: withTag(macImage, 1000)},
+		{name: "Mac placeholder split across chunks", platform: "mac", code: "Ab12", body: macImage, meta: "v1;4096;1000:0:20,1020:20:30", status: 200, fetch: true, want: withTag(macImage, 1000)},
+		{name: "Mac placeholder written twice", platform: "mac", code: "Ab12", body: twoCopies, meta: "v1;4096;1000:0:50,3000:0:50", status: 200, fetch: true, want: withTag(withTag(twoCopies, 1000), 3000)},
+		{name: "Mac bytes that are not the placeholder pass through", platform: "mac", code: "Ab12", body: macImage, meta: "v1;4096;2000:0:50", status: 200, fetch: true, want: macImage},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			base := windowsInstallerFixture(test.signed)
+			base := test.body
+			source := common.BanlvDownloadMacURL
+			if test.platform == "win" {
+				base = windowsInstallerFixture(test.signed)
+				source = common.BanlvDownloadWinURL
+			}
 			calls := 0
 			client := &http.Client{Transport: installerRoundTripper(func(request *http.Request) (*http.Response, error) {
 				calls++
-				require.Equal(t, common.BanlvDownloadWinURL, request.URL.String())
+				require.Equal(t, source, request.URL.String())
 				require.Empty(t, request.Header.Get("Range"))
+				header := http.Header{"Content-Disposition": {fileName}}
+				if test.meta != "" {
+					header.Set("X-Cos-Meta-Banlv-Aff", test.meta)
+				}
 				return &http.Response{
 					StatusCode:    http.StatusOK,
-					Header:        http.Header{"Content-Disposition": {fileName}},
+					Header:        header,
 					ContentLength: int64(len(base)),
 					Body:          io.NopCloser(bytes.NewReader(base)),
 				}, nil
@@ -88,10 +122,14 @@ func TestWindowsAffiliateInstallerDownload(t *testing.T) {
 				require.Zero(t, calls)
 			}
 			if test.status == 200 {
+				want := test.want
+				if test.platform == "win" {
+					want = append(base, tag...)
+				}
 				require.Equal(t, fileName, result.Header().Get("Content-Disposition"))
 				require.Equal(t, "none", result.Header().Get("Accept-Ranges"))
-				require.Equal(t, strconv.Itoa(len(base)+len(tag)), result.Header().Get("Content-Length"))
-				require.Equal(t, append(base, tag...), result.Body.Bytes())
+				require.Equal(t, strconv.Itoa(len(want)), result.Header().Get("Content-Length"))
+				require.Equal(t, want, result.Body.Bytes())
 				return
 			}
 			target, err := result.Result().Location()
