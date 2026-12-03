@@ -292,7 +292,9 @@ func Register(c *gin.Context) {
 			common.ApiErrorT(c, "Invalid invitation code")
 			return
 		}
-		if source != "ip" && source != "manual" && source != "download" {
+		switch source {
+		case "ip", "manual", "download", "installer_tag":
+		default:
 			source = "link"
 		}
 	}

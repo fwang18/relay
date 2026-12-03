@@ -66,7 +66,7 @@ type AffRegistration struct {
 	Id        int    `json:"id"`
 	UserId    int    `json:"user_id" gorm:"uniqueIndex"`
 	InviterId int    `json:"inviter_id" gorm:"index"`
-	Source    string `json:"source" gorm:"size:12"`
+	Source    string `json:"source" gorm:"size:16"`
 	IP        string `json:"-" gorm:"index;size:64"`
 	DeviceID  string `json:"-" gorm:"index;size:128"`
 	Abnormal  bool   `json:"abnormal" gorm:"index"`
@@ -449,12 +449,14 @@ func FindAffByDownload(ip string, now int64) (string, error) {
 	if ip == "" {
 		return "", nil
 	}
-	var row AffDownload
-	err := DB.Where("ip = ? AND created_at >= ?", ip, now-int64(common.AffDownloadWindowHours)*3600).Order("created_at DESC, id DESC").First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return "", nil
+	var codes []string
+	err := DB.Model(&AffDownload{}).
+		Where("ip = ? AND created_at BETWEEN ? AND ?", ip, now-int64(common.AffDownloadWindowHours)*3600, now).
+		Distinct("code").Limit(2).Pluck("code", &codes).Error
+	if err != nil || len(codes) != 1 {
+		return "", err
 	}
-	return row.Code, err
+	return codes[0], nil
 }
 
 func affiliateIPAllowed(optionKey, ip string) bool {

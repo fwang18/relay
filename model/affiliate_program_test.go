@@ -204,6 +204,31 @@ func TestAffiliateDownloadAttributionWindow(t *testing.T) {
 	assert.Empty(t, code)
 }
 
+func TestAffiliateDownloadAttributionRequiresOneDistinctCode(t *testing.T) {
+	truncateTables(t)
+	now := common.GetTimestamp()
+	old := common.AffDownloadWindowHours
+	common.AffDownloadWindowHours = 72
+	t.Cleanup(func() { common.AffDownloadWindowHours = old })
+	const ip = "203.0.113.12"
+	rows := []AffDownload{
+		{Code: "FIRST", IP: ip, CreatedAt: now - 72*3600},
+		{Code: "FIRST", IP: ip, CreatedAt: now - 60},
+		{Code: "EXPIRED", IP: ip, CreatedAt: now - 72*3600 - 1},
+		{Code: "FUTURE", IP: ip, CreatedAt: now + 1},
+		{Code: "OTHER", IP: "203.0.113.13", CreatedAt: now - 60},
+	}
+	require.NoError(t, DB.Create(&rows).Error)
+	code, err := FindAffByDownload(ip, now)
+	require.NoError(t, err)
+	assert.Equal(t, "FIRST", code)
+
+	require.NoError(t, DB.Create(&AffDownload{Code: "SECOND", IP: ip, CreatedAt: now - 1}).Error)
+	code, err = FindAffByDownload(ip, now)
+	require.NoError(t, err)
+	assert.Empty(t, code)
+}
+
 func TestAffiliateBackfillLocksAfterFirstUseAndPayment(t *testing.T) {
 	truncateTables(t)
 	a := affiliateTestUser(t, 8501, 0)
