@@ -98,3 +98,5 @@ channel.upstream_update_failed_channels: "失败渠道 ID（展示 {{.Shown}}/{{
 channel.upstream_update_more_omitted: "（其余 {{.Count}} 个已省略）"
 
 channel.notify_scheduled_subject: "渠道“{{.Name}}” (#{{.Id}}) 插件通知"
+
+relay.upstream_resource_unavailable: "上游资源不可用（本站已选中渠道；号源返回无可用资源，具体原因请查号源日志）"

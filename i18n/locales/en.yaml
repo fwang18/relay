@@ -97,3 +97,5 @@ channel.upstream_update_failed_channels: "Failed channel IDs (showing {{.Shown}}
 channel.upstream_update_more_omitted: " ({{.Count}} more omitted)"
 
 channel.notify_scheduled_subject: "Channel \"{{.Name}}\" (#{{.Id}}) plugin notification"
+
+relay.upstream_resource_unavailable: "Upstream resources unavailable (a local channel was selected; check upstream logs for the underlying cause)"
