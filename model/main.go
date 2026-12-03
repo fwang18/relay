@@ -362,6 +362,7 @@ func migrateDB() error {
 		&AffRegistration{},
 		&AffRegistrationGate{},
 		&RunRefund{},
+		&BanlvFeedback{},
 		&QuotaData{},
 		&Task{},
 		&TaskPlugin{},
