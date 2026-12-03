@@ -1770,7 +1770,7 @@ func TestServeTaskPluginImageProtocolWaitsForAsynchronousTask(t *testing.T) {
 }
 
 // Submission failures use the OpenAI error envelope and surface a DashScope
-// {code, message} failure body as a readable vendor message.
+// {code, message} failure body with its original code and public text.
 func TestServeTaskPluginImageProtocolSubmissionErrorUsesOpenAIEnvelope(t *testing.T) {
 	pinned := imageProtocolTestEndpoint(t)
 	c, recorder := newImageProtocolTestContext("")
@@ -1785,7 +1785,8 @@ func TestServeTaskPluginImageProtocolSubmissionErrorUsesOpenAIEnvelope(t *testin
 	errorBody := response["error"].(map[string]any)
 	assert.Equal(t, "InvalidParameter", errorBody["code"])
 	assert.Equal(t, "invalid_request_error", errorBody["type"])
-	assert.Contains(t, errorBody["message"], "n must be 1")
+	assert.Contains(t, errorBody["message"], "请求参数有误，请检查后重试。")
+	assert.NotContains(t, errorBody["message"], "n must be 1")
 	assert.NotContains(t, errorBody["message"], "request_id")
 }
 

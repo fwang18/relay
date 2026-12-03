@@ -1144,7 +1144,8 @@ func TestPluginConverterMapsVendorErrors(t *testing.T) {
 			outcome := harness.post(t, protocol.path, protocol.body)
 
 			assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
-			assert.Contains(t, outcome.body, "too many requests")
+			assert.Contains(t, outcome.body, "模型服务暂时繁忙，请稍后重试。")
+			assert.NotContains(t, outcome.body, "too many requests")
 			assert.Contains(t, outcome.body, protocol.format, "the error comes in the client's protocol")
 			assert.Len(t, harness.upstream.captured(), 1)
 			assert.Zero(t, outcome.quota, "an error reply is refunded")
@@ -1159,7 +1160,8 @@ func TestPluginConverterMapsVendorErrors(t *testing.T) {
 		outcome := harness.post(t, "/v1/chat/completions", relayTestBody)
 
 		assert.Equal(t, http.StatusBadRequest, outcome.status, outcome.body)
-		assert.Contains(t, outcome.body, "prompt too long")
+		assert.Contains(t, outcome.body, "请求内容过长，请缩短后重试。")
+		assert.NotContains(t, outcome.body, "prompt too long")
 		assert.Contains(t, outcome.body, `"code":"1214"`)
 		assert.Zero(t, outcome.quota)
 	})
@@ -1205,7 +1207,8 @@ func TestPluginStreamErrors(t *testing.T) {
 
 		assert.Equal(t, http.StatusTooManyRequests, outcome.status, outcome.body)
 		assert.False(t, strings.HasPrefix(outcome.header.Get("Content-Type"), "text/event-stream"))
-		assert.Contains(t, outcome.body, "busy")
+		assert.Contains(t, outcome.body, "模型服务暂时繁忙，请稍后重试。")
+		assert.NotContains(t, outcome.body, "busy")
 		assert.Zero(t, outcome.quota)
 	})
 

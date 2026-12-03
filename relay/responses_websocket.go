@@ -206,6 +206,10 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 				outgoing = &responsesWSMessage{kind: websocket.TextMessage, body: body}
 			}
 		}
+		if outgoing != nil && outgoing.kind == websocket.TextMessage {
+			upstream := apiErr == nil || len(upstreamURLs) > 0
+			outgoing.body = common.MaskRelayErrorJSON(outgoing.body, 0, requestID, upstream)
+		}
 		s.clientWriteMu.Lock()
 		s.stateMu.Lock()
 		if outgoing != nil {
@@ -496,7 +500,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 							}
 							continue
 						}
-						if err := s.writeClient(incoming.kind, incoming.body); err != nil {
+						if err := s.writeClient(incoming.kind, common.MaskRelayErrorJSON(incoming.body, 0, c.GetString(common.RequestIdKey), true)); err != nil {
 							s.shutdown(websocket.CloseInternalServerErr, "")
 						}
 						// Only a control error in this stream resolves its pending control.
@@ -883,7 +887,7 @@ func (s *responsesWSSession) sendError(eventID, streamID string, apiErr *types.N
 	}
 	payload, err := buildResponsesWSErrorPayload(eventID, streamID, apiErr)
 	if err == nil {
-		_ = s.writeClient(websocket.TextMessage, payload)
+		_ = s.writeClient(websocket.TextMessage, common.MaskRelayErrorJSON(payload, apiErr.StatusCode, s.requestID, false))
 	}
 }
 

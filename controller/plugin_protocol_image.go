@@ -234,8 +234,8 @@ func taskPluginImageResponseFormat(request pluginruntime.ProtocolRequestContext)
 }
 
 // respondTaskPluginImageError writes an OpenAI error envelope for the Images
-// API. DashScope failure bodies arrive as JSON {code, message}; their message
-// is surfaced so a client sees the vendor reason instead of raw JSON.
+// API. DashScope failure bodies arrive as JSON {code, message}. Keep the
+// vendor code for API compatibility and map the message to public text.
 func respondTaskPluginImageError(c *gin.Context, taskErr *dto.TaskError) {
 	service.RecordRequestPolicyTermination(c, taskSubmissionAPIError(taskErr))
 	status := http.StatusInternalServerError
@@ -249,10 +249,10 @@ func respondTaskPluginImageError(c *gin.Context, taskErr *dto.TaskError) {
 		Message string `json:"message"`
 	}
 	if common.UnmarshalJsonStr(message, &upstream) == nil && strings.TrimSpace(upstream.Message) != "" {
-		message = upstream.Message
 		if strings.TrimSpace(upstream.Code) != "" {
 			code = upstream.Code
 		}
+		message = common.RelayClientErrorMessage(status, types.ErrorCode(code), upstream.Message, true)
 	}
 	errorType := "new_api_error"
 	if status < http.StatusInternalServerError {
