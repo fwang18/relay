@@ -151,6 +151,9 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 				groupRetry = 0
 			}
 			priorityRetry := max(groupRetry-affinityRetryOffset, 0)
+			if FirstResponseTimeout(param.Ctx) > 0 {
+				priorityRetry = 0
+			}
 			logger.LogDebug(param.Ctx, "Auto selecting group: %s, priorityRetry: %d", autoGroup, priorityRetry)
 
 			channel, _ = model.GetRandomSatisfiedChannel(
@@ -199,10 +202,14 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			break
 		}
 	} else {
+		priorityRetry := max(param.GetRetry()-affinityRetryOffset, 0)
+		if FirstResponseTimeout(param.Ctx) > 0 {
+			priorityRetry = 0
+		}
 		channel, err = model.GetRandomSatisfiedChannel(
 			param.TokenGroup,
 			param.ModelName,
-			max(param.GetRetry()-affinityRetryOffset, 0),
+			priorityRetry,
 			filters,
 		)
 		if err != nil {

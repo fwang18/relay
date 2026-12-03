@@ -177,14 +177,21 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 	}()
 
+	firstResponseRecovery := service.ConfigureFirstResponse(c, relayInfo)
 	generalSettings := operation_setting.GetGeneralSetting()
+	var stopKeepAlive func()
 	if relayFormat == types.RelayFormatClaude && relayInfo.IsStream && generalSettings.PingIntervalEnabled {
-		stopKeepAlive := helper.StartStreamKeepAlive(c, time.Duration(generalSettings.PingIntervalSeconds)*time.Second)
+		stopKeepAlive = helper.StartStreamKeepAlive(c, time.Duration(generalSettings.PingIntervalSeconds)*time.Second)
 		defer stopKeepAlive()
 	}
 
 	if newAPIError = relay.PrepareRequestBilling(c, relayInfo); newAPIError != nil {
 		return
+	}
+	// Preserve heartbeat during slow attachment preparation, then hold any new
+	// stream bytes while the upstream attempt can still switch channels.
+	if firstResponseRecovery && stopKeepAlive != nil {
+		stopKeepAlive()
 	}
 	defer func() {
 		newAPIError = relay.RefundFailedRequestBilling(c, relayInfo, newAPIError)
@@ -200,7 +207,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
 
+	attempts := 0
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+		if firstResponseRecovery && attempts > 0 && c.Request.Context().Err() != nil {
+			break
+		}
 		relayInfo.StreamStatus = nil
 		relayInfo.PerformanceBusinessRejection = false
 		relayInfo.PerformanceOutputTokens = 0
@@ -208,9 +219,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		channel, channelErr := getChannel(c, relayInfo, retryParam)
 		if channelErr != nil {
 			logger.LogError(c, channelErr.Error())
-			newAPIError = channelErr
+			if !firstResponseRecovery || newAPIError == nil {
+				newAPIError = channelErr
+			}
 			break
 		}
+		attempts++
+		service.BeginFirstResponseAttempt(c)
 		service.AppendUsedChannel(c, channel.Id)
 		if billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {
 			newAPIError = billingErr
@@ -253,12 +268,18 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
 
-		decision := service.DecideRelayRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry())
+		decision, decided := service.FirstResponseRetryDecision(c, newAPIError, min(common.RetryTimes, 2)-attempts+1)
+		if !decided {
+			decision = service.DecideRelayRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry())
+		}
 		service.RecordPolicyFailure(c, channel.Id, newAPIError, decision)
 		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, relayInfo)
 
 		if decision.Action != "retry" {
 			break
+		}
+		if firstResponseRecovery {
+			service.ExcludeFailedFirstResponseChannel(c, channel.Id)
 		}
 	}
 

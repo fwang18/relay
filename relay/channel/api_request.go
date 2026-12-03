@@ -555,11 +555,12 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			policy.String())
 	}
 
+	firstResponseTimeout := service.FirstResponseTimeout(c)
 	if info.IsStream {
 		helper.SetEventStreamHeaders(c)
 		// 处理流式请求的 ping 保活
 		generalSettings := operation_setting.GetGeneralSetting()
-		if generalSettings.PingIntervalEnabled && !info.DisablePing {
+		if firstResponseTimeout == 0 && generalSettings.PingIntervalEnabled && !info.DisablePing {
 			pingInterval := time.Duration(generalSettings.PingIntervalSeconds) * time.Second
 			stopPinger := helper.StartStreamKeepAlive(c, pingInterval)
 			defer stopPinger()
@@ -567,7 +568,18 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	}
 
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestOrigin, req.URL.Scheme+"://"+req.URL.Host)
-	resp, err := relayClient.Do(req)
+	var resp *http.Response
+	if firstResponseTimeout > 0 {
+		resp, err = awaitFirstResponse(&relayClient, req.WithContext(c.Request.Context()), firstResponseTimeout)
+		if errors.Is(err, errFirstResponseTimeout) {
+			return nil, types.NewErrorWithStatusCode(err, service.FirstResponseTimeoutCode, http.StatusGatewayTimeout)
+		}
+		if errors.Is(err, errFirstResponseDisconnected) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, types.NewErrorWithStatusCode(err, service.FirstResponseDisconnectCode, http.StatusBadGateway)
+		}
+	} else {
+		resp, err = relayClient.Do(req)
+	}
 	if err != nil {
 		// A url.Error quotes the request URL, whose query may carry a
 		// credential: log its operation, the host and the cause only.
@@ -592,6 +604,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			resp.Proto)
 	}
 
+	service.NoteFirstResponseRejection(c, resp.StatusCode)
 	if upID := resp.Header.Get(common2.RequestIdKey); upID != "" {
 		c.Set(common2.UpstreamRequestIdKey, upID)
 	}
