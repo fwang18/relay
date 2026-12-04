@@ -2,7 +2,6 @@ package common
 
 import (
 	"net/http"
-	"regexp"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -16,68 +15,6 @@ const (
 	ErrorStyleOfficialMimic       = "official_mimic"
 	ErrorStyleSiteText            = "site_text"
 )
-
-// OfficialErrorRule recognizes one vendor sentence. Dialect is "claude" or
-// "openai" (the client protocol it may be shown on); Type and Code must equal
-// the upstream error fields when set; Pattern must match the whole message.
-// Add a row here to pass a new official sentence through unchanged.
-type OfficialErrorRule struct {
-	Dialect string
-	Type    string
-	Code    string
-	Pattern *regexp.Regexp
-}
-
-var OfficialErrorRules = []OfficialErrorRule{
-	{Dialect: "claude", Type: "invalid_request_error", Pattern: regexp.MustCompile(`^prompt is too long: \d+ tokens > \d+ maximum$`)},
-	{Dialect: "claude", Type: "overloaded_error", Pattern: regexp.MustCompile(`^Overloaded$`)},
-	{Dialect: "claude", Type: "api_error", Pattern: regexp.MustCompile(`^Internal server error$`)},
-	{Dialect: "claude", Type: "invalid_request_error", Pattern: regexp.MustCompile("^(messages|max_tokens|model|system|tools|tool_choice|thinking|temperature|top_p|top_k|metadata|stop_sequences)(\\.[\\w.]+)?: [\\x20-\\x7e]{1,300}$")},
-	{Dialect: "openai", Type: "invalid_request_error", Code: "context_length_exceeded", Pattern: regexp.MustCompile(`^This model's maximum context length is \d+ tokens\. [\x20-\x7e]{1,300}$`)},
-	{Dialect: "openai", Type: "invalid_request_error", Code: "context_length_exceeded", Pattern: regexp.MustCompile(`^Your input exceeds the context window of this model\. Please adjust your input and try again\.$`)},
-	{Dialect: "openai", Type: "invalid_request_error", Pattern: regexp.MustCompile(`^Invalid value: '[^']{1,100}'\. Supported values are: [\x20-\x7e]{1,300}$`)},
-	{Dialect: "openai", Type: "invalid_request_error", Pattern: regexp.MustCompile(`^Unsupported parameter: '[\w.\[\]]{1,100}' is not supported with this model\.$`)},
-	{Dialect: "openai", Type: "invalid_request_error", Pattern: regexp.MustCompile(`^Unknown parameter: '[\w.\[\]]{1,100}'\.$`)},
-	{Dialect: "openai", Type: "invalid_request_error", Pattern: regexp.MustCompile(`^Missing required parameter: '[\w.\[\]]{1,100}'\.$`)},
-	{Dialect: "openai", Type: "invalid_request_error", Pattern: regexp.MustCompile(`^Invalid type for '[\w.\[\]]{1,100}': expected [\x20-\x7e]{1,200}$`)},
-}
-
-// NonOfficialMarkers are lowercase traces of another gateway. A message that
-// contains any of them is never passed through, even if a rule matches.
-var NonOfficialMarkers = []string{
-	"http://", "https://", "www.", ".com", ".ai", ".io", ".net", ".cn", "@", "sk-", "request id", "request_id",
-	"new-api", "new_api", "newapi", "one-api", "one_api", "oneapi", "channel", "group", "token quota", "quota",
-	"balance", "credit", "retry later", "try again later", "provider", "upstream", "layso", "contact", "support@", "customer support",
-	"saturated", "distributor", "cch_", "relay", "proxy",
-	// Official wording, but on this site it means the conversation moved to
-	// another account mid-way; it is not the user's error (12-04).
-	"invalid `signature` in `thinking` block",
-}
-
-var nonASCII = regexp.MustCompile(`[^\x00-\x7f]`)
-
-// IsOfficialUpstreamError reports whether an upstream error is a vendor's
-// own sentence that a client of the given dialect may see unchanged.
-func IsOfficialUpstreamError(dialect, kind, code, message string) bool {
-	if message == "" || nonASCII.MatchString(message) {
-		return false
-	}
-	lower := strings.ToLower(message)
-	for _, marker := range NonOfficialMarkers {
-		if strings.Contains(lower, marker) {
-			return false
-		}
-	}
-	for _, rule := range OfficialErrorRules {
-		if rule.Dialect != dialect || rule.Type != kind || (rule.Code != "" && rule.Code != code) {
-			continue
-		}
-		if rule.Pattern.MatchString(message) {
-			return true
-		}
-	}
-	return false
-}
 
 // IsBanlvClient reports whether the request comes from the Banlv app, which
 // renders its own text from fault codes.
@@ -136,6 +73,9 @@ type UpstreamErrorFields struct {
 	Type    string
 	Code    string
 	Message string
+	// Body is the upstream error body (or stream frame) when known; its
+	// envelope must be the vendor's own for a sentence to count as official.
+	Body string
 }
 
 // ForDirectClient turns a fault into what a direct API client sees: the
@@ -146,7 +86,7 @@ func (f BanlvFault) ForDirectClient(claude bool, upstream bool, raw UpstreamErro
 	if claude {
 		dialect = "claude"
 	}
-	if upstream && IsOfficialUpstreamError(dialect, raw.Type, raw.Code, raw.Message) {
+	if verdict := JudgeUpstreamError(dialect, raw); upstream && verdict.Passthrough() {
 		// A stream frame carries no status; it is never sent as one.
 		f.Style = ErrorStyleOfficialPassthrough
 		f.Status = raw.Status
@@ -156,7 +96,7 @@ func (f BanlvFault) ForDirectClient(claude bool, upstream bool, raw UpstreamErro
 		f.ClaudeType = raw.Type
 		f.OpenAIType = raw.Type
 		f.OpenAICode = raw.Code
-		f.Message = raw.Message
+		f.Message = verdict.Message
 		f.Retry = raw.Status == http.StatusTooManyRequests || raw.Status >= 500
 		return f
 	}

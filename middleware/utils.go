@@ -22,31 +22,36 @@ func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code
 	fault := common.BanlvFaultOf(statusCode, codeStr, "new_api_error", message, false)
 	claudePath := strings.HasPrefix(c.Request.URL.Path, "/v1/messages")
 	_, preparedPluginRoute := c.Get(pluginruntime.ContextKeyRouteRequest)
-	_, taskPluginRoute := c.Get(pluginruntime.ContextKeyPinnedRoute)
-	if strings.HasPrefix(c.GetString("token_name"), "办侣-") || c.GetHeader("X-Banlv-Run-Id") != "" {
-		statusCode = fault.Status
-	} else if !preparedPluginRoute && !taskPluginRoute {
-		// Task plugin routes keep their fault-code text; direct model
-		// clients get the vendor-style view.
-		fault = fault.ForDirectClient(claudePath, false, common.UpstreamErrorFields{Status: statusCode})
-		statusCode = fault.Status
+	banlv := strings.HasPrefix(c.GetString("token_name"), "办侣-") || c.GetHeader("X-Banlv-Run-Id") != ""
+	view, viewStatus := fault, statusCode
+	if banlv {
+		viewStatus = fault.Status
+	} else {
+		// Direct clients get the vendor-style view on every route; a task
+		// plugin route renders it from the fault in RespondTaskPluginError.
+		view = fault.ForDirectClient(claudePath, false, common.UpstreamErrorFields{Status: statusCode})
+		viewStatus = view.Status
 		c.Set(common.RelayErrorProjectedKey, true)
 		common.ApplyClientRequestIDHeaders(c)
 	}
-	c.Header("x-should-retry", fmt.Sprint(fault.Retry))
+	c.Header("x-should-retry", fmt.Sprint(view.Retry))
 	if fault.Code == "BL-1105" && c.Writer.Header().Get("Retry-After") == "" {
 		c.Header("Retry-After", "1")
 	}
 	requestID := c.GetString(common.RequestIdKey)
+	taskStatus := statusCode
+	if banlv {
+		taskStatus = viewStatus
+	}
 	if !preparedPluginRoute || !RespondTaskPluginError(c, &dto.TaskError{
 		Code:       fault.Code,
 		Message:    fault.PublicMessage(requestID, false),
-		StatusCode: statusCode,
+		StatusCode: taskStatus,
 	}) {
 		if claudePath {
-			c.JSON(statusCode, gin.H{"type": "error", "error": fault.ClaudeError(requestID), "request_id": fault.EnvelopeRequestID(requestID)})
+			c.JSON(viewStatus, gin.H{"type": "error", "error": view.ClaudeError(requestID), "request_id": view.EnvelopeRequestID(requestID)})
 		} else {
-			c.JSON(statusCode, gin.H{"error": fault.OpenAIError(requestID)})
+			c.JSON(viewStatus, gin.H{"error": view.OpenAIError(requestID)})
 		}
 	}
 	c.Abort()

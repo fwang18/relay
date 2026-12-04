@@ -1,7 +1,10 @@
 package common
 
 import (
+	"bufio"
 	"net/http"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,14 +79,22 @@ func TestDirectClientSeesOfficialOrSiteErrorsOnly(t *testing.T) {
 		// Official sentences pass through unchanged.
 		{"anthropic parameter check", true, true, 400, "invalid_request_error", "", "max_tokens: Field required",
 			ErrorStyleOfficialPassthrough, "invalid_request_error", 400, "max_tokens: Field required", ""},
-		// Official wording held back on purpose: a thinking signature mismatch
-		// here means the conversation changed accounts (12-04).
+		// A thinking signature mismatch passes through so the user can start a
+		// new conversation as the vendor says (decided 12-04).
 		{"anthropic thinking signature", true, true, 400, "invalid_request_error", "", "messages.4.content.0: Invalid `signature` in `thinking` block",
-			ErrorStyleSiteText, "invalid_request_error", 400, "这个模型不支持这次请求", ""},
+			ErrorStyleOfficialPassthrough, "invalid_request_error", 400, "messages.4.content.0: Invalid `signature` in `thinking` block", ""},
+		{"official sentence with a known tail", true, true, 400, "invalid_request_error", "", "prompt is too long: 210000 tokens > 200000 maximum (request id: 20261204abcdefgh)",
+			ErrorStyleOfficialPassthrough, "invalid_request_error", 400, "prompt is too long: 210000 tokens > 200000 maximum", ""},
 		{"anthropic prompt too long", true, true, 400, "invalid_request_error", "", "prompt is too long: 210345 tokens > 200000 maximum",
 			ErrorStyleOfficialPassthrough, "invalid_request_error", 400, "prompt is too long: 210345 tokens > 200000 maximum", ""},
+		// Service faults are retried elsewhere and then shown in the vendor's
+		// words, never passed through.
 		{"anthropic overloaded", true, true, 529, "overloaded_error", "", "Overloaded",
-			ErrorStyleOfficialPassthrough, "overloaded_error", 529, "Overloaded", ""},
+			ErrorStyleOfficialMimic, "overloaded_error", 529, "Overloaded", ""},
+		{"openai rate limit of a provider account", false, true, 429, "requests", "rate_limit_exceeded", "Rate limit reached for gpt-5.1 in organization org-AAA on tokens per min (TPM): Limit 30000, Used 29000, Requested 2000. Please try again in 2s. Visit https://platform.openai.com/account/rate-limits to learn more.",
+			ErrorStyleOfficialMimic, "service_unavailable_error", 503, officialOpenAIOverloaded, "server_is_overloaded"},
+		{"anthropic rate limit of a provider account", true, true, 429, "rate_limit_error", "", "Number of request tokens has exceeded your per-minute rate limit",
+			ErrorStyleOfficialMimic, "overloaded_error", 529, "Overloaded", ""},
 		{"openai context length", false, true, 400, "invalid_request_error", "context_length_exceeded", "Your input exceeds the context window of this model. Please adjust your input and try again.",
 			ErrorStyleOfficialPassthrough, "invalid_request_error", 400, "Your input exceeds the context window of this model. Please adjust your input and try again.", "context_length_exceeded"},
 		{"openai unsupported parameter", false, true, 400, "invalid_request_error", "unsupported_parameter", "Unsupported parameter: 'temperature' is not supported with this model.",
@@ -190,4 +201,78 @@ func TestMaskRelayErrorJSONForDirectClient(t *testing.T) {
 	// Banlv clients keep the fault-code contract.
 	out = MaskRelayErrorJSONFor(leaky, 503, "rid", true, false)
 	assert.Contains(t, string(out), `"banlv_code":"BL-1301"`)
+}
+
+// upstreamErrorSample is one line of testdata/upstream_error_samples.jsonl,
+// the sample library of the judgment rules (relay docs 上游报错判定规则.md).
+type upstreamErrorSample struct {
+	ID           string  `json:"id"`
+	Protocol     string  `json:"protocol"`
+	Stream       bool    `json:"stream"`
+	Status       int     `json:"status"`
+	Body         *string `json:"body"`
+	Message      *string `json:"message"`
+	ExpectOrigin string  `json:"expect_origin"`
+	ExpectRule   string  `json:"expect_rule"`
+}
+
+// TestUpstreamErrorSamplesMatchReference keeps the Go judgment equal to
+// judge_ref.py on the sample library: no other gateway's sample is ever
+// official, and only the decided rules pass through to direct clients.
+func TestUpstreamErrorSamplesMatchReference(t *testing.T) {
+	passthroughRules := []string{"A-ctx-1", "A-think-1", "A-think-2", "O-ctx-1"}
+	file, err := os.Open("testdata/upstream_error_samples.jsonl")
+	require.NoError(t, err)
+	defer file.Close()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 1<<20), 1<<20)
+	count := 0
+	for scanner.Scan() {
+		var sample upstreamErrorSample
+		require.NoError(t, Unmarshal(scanner.Bytes(), &sample))
+		count++
+		t.Run(sample.ID, func(t *testing.T) {
+			bodies := []string{}
+			if sample.Body != nil {
+				bodies = append(bodies, *sample.Body)
+			} else {
+				// A production sample kept only the message: wrapped in either
+				// vendor envelope it must still be another gateway's wording.
+				require.NotNil(t, sample.Message)
+				message, _ := Marshal(*sample.Message)
+				bodies = append(bodies,
+					`{"type":"error","error":{"type":"api_error","message":`+string(message)+`}}`,
+					`{"error":{"message":`+string(message)+`,"type":"upstream_error","param":null,"code":null}}`)
+			}
+			for _, body := range bodies {
+				frame := body
+				if _, data, found := strings.Cut(body, "data:"); found && strings.HasPrefix(body, "event:") {
+					frame = strings.TrimSpace(data)
+				}
+				fields, ok := RelayErrorFieldsOfJSON([]byte(frame))
+				fields.Status = sample.Status
+				fields.Body = body
+				if !ok {
+					fields.Message = frame
+				}
+				verdict := JudgeUpstreamError(sample.Protocol, fields)
+				assert.Equal(t, sample.ExpectOrigin, verdict.Origin)
+				if sample.ExpectOrigin == UpstreamOriginOfficial {
+					require.NotNil(t, verdict.Rule)
+					assert.Equal(t, sample.ExpectRule, verdict.Rule.ID)
+				}
+				wantPass := sample.ExpectOrigin == UpstreamOriginOfficial && slices.Contains(passthroughRules, sample.ExpectRule)
+				assert.Equal(t, wantPass, verdict.Passthrough())
+
+				fault := BanlvFaultOf(sample.Status, fields.Code, fields.Type, fields.Message, true)
+				direct := fault.ForDirectClient(sample.Protocol == "claude", true, fields)
+				assert.Equal(t, wantPass, direct.Style == ErrorStyleOfficialPassthrough)
+				for _, leak := range []string{"request id", "cch_", "layso", "upstream", "channel", "group", "provider", "http", "@", "渠道", "分组", "额度", "封禁"} {
+					assert.NotContains(t, strings.ToLower(direct.Message), leak)
+				}
+			}
+		})
+	}
+	require.NoError(t, scanner.Err())
+	assert.Equal(t, 60, count)
 }

@@ -107,7 +107,7 @@ func MaskRelayErrorJSONFor(body []byte, status int, requestID string, upstream b
 	fault := BanlvFaultOf(status, code, kind, original, upstream)
 	claude := gjson.GetBytes(body, "type").Str == "error" && prefix == "error." && !gjson.GetBytes(body, "error.code").Exists() && !gjson.GetBytes(body, "status").Exists()
 	if direct {
-		fault = fault.ForDirectClient(claude, upstream, UpstreamErrorFields{Status: status, Type: kind, Code: rawCode, Message: original})
+		fault = fault.ForDirectClient(claude, upstream, UpstreamErrorFields{Status: status, Type: kind, Code: rawCode, Message: original, Body: string(body)})
 	}
 	if prefix == "response.error." {
 		payload := map[string]any{"type": "response.failed", "response": map[string]any{

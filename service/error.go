@@ -84,6 +84,9 @@ func ClaudeErrorWrapperLocal(err error, code string, statusCode int) *dto.Claude
 	return claudeErr
 }
 
+// maxUpstreamErrorBody bounds the raw upstream error body kept on an error.
+const maxUpstreamErrorBody = 16 << 10
+
 func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFail bool) (newApiErr *types.NewAPIError) {
 	newApiErr = types.InitOpenAIError(types.ErrorCodeBadResponseStatusCode, resp.StatusCode)
 
@@ -92,6 +95,11 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 		return
 	}
 	CloseResponseBodyGracefully(resp)
+	defer func() {
+		if newApiErr != nil {
+			newApiErr.UpstreamBody = string(responseBody[:min(len(responseBody), maxUpstreamErrorBody)])
+		}
+	}()
 	var errResponse dto.GeneralErrorResponse
 	responseBodyText := string(responseBody)
 	responseBodyPreview := common.LocalLogPreview(responseBodyText)

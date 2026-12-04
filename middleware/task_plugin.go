@@ -1628,6 +1628,25 @@ func WriteNativeReply(c *gin.Context, status int, value any) error {
 	return nil
 }
 
+// TaskErrorForClient is the public view of a task error: the fault-code
+// contract for Banlv clients, and for direct clients the same vendor-style or
+// site wording as the other relay routes, without a fault code.
+func TaskErrorForClient(c *gin.Context, taskErr *dto.TaskError) dto.TaskPluginError {
+	fault := common.BanlvFaultOf(taskErr.StatusCode, taskErr.Code, "new_api_error", taskErr.Message, false)
+	if common.IsBanlvClient(c) {
+		return dto.TaskPluginError{
+			Code: fault.Code, Message: fault.PublicMessage(c.GetString(common.RequestIdKey), false),
+			HTTPStatus: taskErr.StatusCode, Retryable: fault.Retry,
+		}
+	}
+	fault = fault.ForDirectClient(false, !taskErr.LocalError, common.UpstreamErrorFields{Status: taskErr.StatusCode})
+	code := fault.OpenAICode
+	if code == "" {
+		code = fault.OpenAIType
+	}
+	return dto.TaskPluginError{Code: code, Message: fault.Message, HTTPStatus: fault.Status, Retryable: fault.Retry}
+}
+
 // RespondTaskPluginError gives a pinned plugin a sanitized error DTO and writes
 // its native error body with the host's status, unless the body is a reply
 // wrapper that answers with the vendor's own status.
@@ -1641,11 +1660,7 @@ func RespondTaskPluginError(c *gin.Context, taskErr *dto.TaskError) bool {
 		return false
 	}
 	requestID := c.GetString(common.RequestIdKey)
-	fault := common.BanlvFaultOf(taskErr.StatusCode, taskErr.Code, "new_api_error", taskErr.Message, false)
-	sanitized := dto.TaskPluginError{
-		Code: fault.Code, Message: fault.PublicMessage(requestID, false),
-		HTTPStatus: taskErr.StatusCode, Retryable: fault.Retry,
-	}
+	sanitized := TaskErrorForClient(c, taskErr)
 	hasRenderer, err := pinned.Plugin.Engine.HasCallablePath(c.Request.Context(), "native", "error")
 	requestValue, exists := c.Get(pluginruntime.ContextKeyRouteRequest)
 	requestContext, ok := requestValue.(pluginruntime.RouteRequestContext)

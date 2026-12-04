@@ -1,5 +1,5 @@
 {
-  "id": "resp_fixed",
+  "id": "chatcmpl-fixed",
   "model": "gpt-test",
   "object": "chat.completion",
   "created": 0,

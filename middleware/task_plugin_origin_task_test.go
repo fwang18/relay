@@ -245,7 +245,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	router.POST("/vendor/jobs", pinTaskPluginRoute(plugin, 0), func(c *gin.Context) {
 		common.SetContextKey(c, constant.ContextKeyUserId, 7)
 		c.Next()
-	}, PrepareTaskPluginRoute(), func(c *gin.Context) {
+	}, asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) {
 		reached = true
 		pinnedID, ok := resolvedOriginPin(c)
 		require.True(t, ok)
@@ -283,7 +283,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	router.POST("/vendor/jobs", pinTaskPluginRoute(plugin, 0), func(c *gin.Context) {
 		common.SetContextKey(c, constant.ContextKeyUserId, 7)
 		c.Next()
-	}, PrepareTaskPluginRoute(), func(c *gin.Context) { reached = true })
+	}, asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) { reached = true })
 	request := httptest.NewRequest(http.MethodPost, "/vendor/jobs", strings.NewReader(`{"model":"resolved-model"}`))
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()

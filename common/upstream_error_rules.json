@@ -1,0 +1,537 @@
+{
+ "_readme": "Upstream error rules (docs: relay 项目 Codex交付/上游报错判定规则.md §3/§5.2). A message is official only if the envelope is the vendor's, it hits no deny word/brand, and after stripping a known tail it fully matches a rule. Only rules with passthrough=true are shown to direct clients verbatim; the rest only name the rule in logs. Rules are tried in order (specific first, broad v1 rules last). Add a sample to common/testdata/upstream_error_samples.jsonl with every new rule.",
+ "placeholders": {
+  "{N}": "\\d{1,9}",
+  "{I}": "\\d{1,4}",
+  "{MODEL}": "[a-z0-9][a-z0-9.\\-]{0,63}",
+  "{W}": "[A-Za-z0-9_.\\-]{1,40}",
+  "{ORG}": "org-[A-Za-z0-9]{1,40}",
+  "{DUR}": "\\d+(\\.\\d+)?m?s",
+  "{MASKEDKEY}": "sk-[A-Za-z0-9*_\\-]{4,80}",
+  "{TIME}": "\\d{4}-\\d{2}-\\d{2} at \\d{2}:\\d{2} UTC"
+ },
+ "official_domains": [
+  "platform.openai.com",
+  "developers.openai.com",
+  "docs.anthropic.com",
+  "docs.claude.com",
+  "platform.claude.com",
+  "www.anthropic.com",
+  "console.anthropic.com"
+ ],
+ "tails": [
+  "\\s*\\(request id: [A-Za-z0-9]{8,64}\\)$",
+  "\\s*\\(cch_session_id: [0-9a-f\\-]{36}\\)$",
+  "\\s*\\(request_[a-z]+_id: [0-9a-f\\-]{36}\\)$"
+ ],
+ "deny_words": [
+  "upstream",
+  "channel",
+  "group",
+  "provider",
+  "providers",
+  "accounts",
+  "relay",
+  "proxy",
+  "distributor",
+  "new-api",
+  "one-api",
+  "litellm",
+  "deployment",
+  "model_group",
+  "administrator",
+  "contact support",
+  "token quota",
+  "pre-consume",
+  "saturated",
+  "cooling down",
+  "Exception - "
+ ],
+ "brands": [
+  "layso",
+  "cctq",
+  "4router",
+  "rolldek",
+  "modelflare",
+  "muze",
+  "neko",
+  "uxmio",
+  "91token",
+  "78code"
+ ],
+ "claude_types": [
+  "invalid_request_error",
+  "authentication_error",
+  "billing_error",
+  "permission_error",
+  "not_found_error",
+  "conflict_error",
+  "request_too_large",
+  "rate_limit_error",
+  "api_error",
+  "timeout_error",
+  "overloaded_error"
+ ],
+ "passthrough_deny_words": [
+  "http://",
+  "https://",
+  "www.",
+  ".com",
+  ".ai",
+  ".io",
+  ".net",
+  ".cn",
+  "@",
+  "sk-",
+  "request id",
+  "request_id",
+  "new-api",
+  "new_api",
+  "newapi",
+  "one-api",
+  "one_api",
+  "oneapi",
+  "channel",
+  "group",
+  "token quota",
+  "quota",
+  "balance",
+  "credit",
+  "retry later",
+  "try again later",
+  "provider",
+  "upstream",
+  "contact",
+  "support@",
+  "customer support",
+  "saturated",
+  "distributor",
+  "cch_",
+  "relay",
+  "proxy"
+ ],
+ "rules": [
+  {
+   "id": "A-ctx-1",
+   "protocol": "claude",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^prompt is too long: {N} tokens > {N} maximum$",
+   "class": "A1",
+   "fault": "BL-1401",
+   "source": "https://platform.claude.com/docs/en/build-with-claude/context-windows（短语）; 完整句式二手",
+   "passthrough": true
+  },
+  {
+   "id": "A-ovl-1",
+   "protocol": "claude",
+   "status": [
+    529,
+    200
+   ],
+   "type": "overloaded_error",
+   "message": "^Overloaded$",
+   "class": "B",
+   "fault": "BL-1305",
+   "source": "https://platform.claude.com/docs/en/build-with-claude/streaming",
+   "passthrough": false
+  },
+  {
+   "id": "A-404-1",
+   "protocol": "claude",
+   "status": [
+    404
+   ],
+   "type": "not_found_error",
+   "message": "^The requested resource could not be found\\.$",
+   "class": "E",
+   "fault": "BL-1202",
+   "source": "https://platform.claude.com/docs/en/api/errors",
+   "passthrough": false
+  },
+  {
+   "id": "A-think-1",
+   "protocol": "claude",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^messages\\.{I}\\.content\\.{I}: Invalid `signature` in `thinking` block(\\. The block is bound to a different conversation\\. Remove the block, or set `thinking\\.block_binding\\.prefix_mismatch_behavior` to \"drop_block\"\\.)?$",
+   "class": "A2",
+   "fault": "BL-1403",
+   "source": "https://platform.claude.com/docs/en/api/errors",
+   "passthrough": true
+  },
+  {
+   "id": "A-think-2",
+   "protocol": "claude",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^messages\\.{I}\\.content\\.{I}: `thinking` or `redacted_thinking` blocks in the latest assistant message cannot be modified\\. These blocks must remain as they were in the original response\\.$",
+   "class": "A1",
+   "fault": "BL-1403",
+   "source": "https://platform.claude.com/docs/en/api/errors",
+   "passthrough": true
+  },
+  {
+   "id": "A-think-3",
+   "protocol": "claude",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^\"thinking\\.type\\.enabled\" is not supported for this model\\. Use \"thinking\\.type\\.adaptive\" and \"output_config\\.effort\" to control thinking behavior\\.$",
+   "class": "A1",
+   "fault": "BL-1403",
+   "source": "https://platform.claude.com/docs/en/api/errors",
+   "passthrough": false
+  },
+  {
+   "id": "A-think-4",
+   "protocol": "claude",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^adaptive thinking is not supported on this model$",
+   "class": "A1",
+   "fault": "BL-1403",
+   "source": "https://platform.claude.com/docs/en/api/errors",
+   "passthrough": false
+  },
+  {
+   "id": "A-prefill-1",
+   "protocol": "claude",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^This model does not support assistant message prefill\\. The conversation must end with a user message\\.$",
+   "class": "A1",
+   "fault": "BL-1403",
+   "source": "https://platform.claude.com/docs/en/api/errors",
+   "passthrough": false
+  },
+  {
+   "id": "A-tool-1",
+   "protocol": "claude",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^tool_choice: type \"tool\" and \"any\" are not supported for this model\\.$",
+   "class": "A1",
+   "fault": "BL-1403",
+   "source": "https://platform.claude.com/docs/en/api/errors",
+   "passthrough": false
+  },
+  {
+   "id": "A-eff-1",
+   "protocol": "claude",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^output_config\\.effort '{W}' is not supported when thinking is disabled on this model\\. Use effort 'high' or below, or enable thinking\\.$",
+   "class": "A1",
+   "fault": "BL-1403",
+   "source": "https://platform.claude.com/docs/en/api/errors",
+   "passthrough": false
+  },
+  {
+   "id": "A-413-1",
+   "protocol": "claude",
+   "status": [
+    413
+   ],
+   "type": "request_too_large",
+   "message": "^Request exceeds the maximum allowed number of bytes\\.?$",
+   "class": "A1",
+   "fault": "BL-1404",
+   "source": "https://platform.claude.com/docs/en/api/errors（原文待核）",
+   "passthrough": false
+  },
+  {
+   "id": "A-500-1",
+   "protocol": "claude",
+   "status": [
+    500
+   ],
+   "type": "api_error",
+   "message": "^Internal server error$",
+   "class": "B",
+   "fault": "BL-1301",
+   "source": "二手，待核",
+   "passthrough": false
+  },
+  {
+   "id": "A-spend-1",
+   "protocol": "claude",
+   "status": [
+    429
+   ],
+   "type": "rate_limit_error",
+   "message": "^You have reached your API usage limits: [A-Za-z0-9 ,.:'’\\-]{1,300}$",
+   "class": "D",
+   "fault": "BL-1308",
+   "source": "https://platform.claude.com/docs/en/api/rate-limits",
+   "passthrough": false
+  },
+  {
+   "id": "A-credit-1",
+   "protocol": "claude",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^Your credit balance is too low to access the Anthropic API\\. Please go to Plans & Billing to upgrade or purchase credits\\.$",
+   "class": "D",
+   "fault": "BL-1308",
+   "source": "二手（CLIProxyAPI 测试），待核",
+   "passthrough": false
+  },
+  {
+   "id": "A-auth-1",
+   "protocol": "claude",
+   "status": [
+    401
+   ],
+   "type": "authentication_error",
+   "message": "^invalid x-api-key$",
+   "class": "D",
+   "fault": "BL-1306",
+   "source": "二手（LiteLLM 测试），待核",
+   "passthrough": false
+  },
+  {
+   "id": "O-ctx-1",
+   "protocol": "openai",
+   "status": [
+    400,
+    200
+   ],
+   "code": "context_length_exceeded",
+   "message": "^Your input exceeds the context window of this model\\. Please adjust your input and try\\s+again\\.$",
+   "class": "A1",
+   "fault": "BL-1401",
+   "source": "openai/codex codex-rs/codex-api/src/sse/responses.rs:1195",
+   "passthrough": true
+  },
+  {
+   "id": "O-tier-1",
+   "protocol": "openai",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^Invalid `service_tier` argument: The requested service tier is not allowed for this project\\.$",
+   "class": "A1",
+   "fault": "BL-1403",
+   "source": "https://developers.openai.com/api/docs/guides/error-codes",
+   "passthrough": false
+  },
+  {
+   "id": "O-rl-1",
+   "protocol": "openai",
+   "status": [
+    429,
+    200
+   ],
+   "code": "rate_limit_exceeded",
+   "message": "^Rate limit reached for {MODEL} in organization {ORG} on [a-z ]{3,40} \\([A-Z]{3}\\): Limit {N}, Used {N}, Requested {N}\\. Please try again in {DUR}\\. Visit https://platform\\.openai\\.com/account/rate-limits to learn more\\.$",
+   "class": "C",
+   "fault": "BL-1305",
+   "source": "openai/codex codex-rs/codex-api/src/sse/responses.rs:1103",
+   "passthrough": false
+  },
+  {
+   "id": "O-slow-1",
+   "protocol": "openai",
+   "status": [
+    429,
+    503
+   ],
+   "code": "slow_down",
+   "message": "^Slow down\\.?$",
+   "class": "C",
+   "fault": "BL-1305",
+   "source": "https://developers.openai.com/api/docs/guides/error-codes",
+   "passthrough": false
+  },
+  {
+   "id": "O-quota-1",
+   "protocol": "openai",
+   "status": [
+    429,
+    200
+   ],
+   "code": "insufficient_quota",
+   "message": "^You exceeded your current quota, please check your plan and billing details\\. For more information on this error, read the docs: https://platform\\.openai\\.com/docs/guides/error-codes/api-errors\\.$",
+   "class": "D",
+   "fault": "BL-1308",
+   "source": "openai/codex codex-rs/codex-api/src/sse/responses.rs:1221",
+   "passthrough": false
+  },
+  {
+   "id": "O-key-1",
+   "protocol": "openai",
+   "status": [
+    401
+   ],
+   "code": "invalid_api_key",
+   "message": "^Incorrect API key provided: {MASKEDKEY}\\. You can find your API key at https://platform\\.openai\\.com/account/api-keys\\.$",
+   "class": "D",
+   "fault": "BL-1306",
+   "source": "官方页标题；完整句二手",
+   "passthrough": false
+  },
+  {
+   "id": "O-geo-1",
+   "protocol": "openai",
+   "status": [
+    403
+   ],
+   "code": "unsupported_country_region_territory",
+   "message": "^Country, region, or territory not supported\\.?$",
+   "class": "D",
+   "fault": "BL-1306",
+   "source": "https://developers.openai.com/api/docs/guides/error-codes",
+   "passthrough": false
+  },
+  {
+   "id": "O-model-1",
+   "protocol": "openai",
+   "status": [
+    404
+   ],
+   "code": "model_not_found",
+   "message": "^The model `{MODEL}` does not exist or you do not have access to it\\.$",
+   "class": "E",
+   "fault": "BL-1202",
+   "source": "二手，待核",
+   "passthrough": false
+  },
+  {
+   "id": "O-500-1",
+   "protocol": "openai",
+   "status": [
+    500
+   ],
+   "type": "server_error",
+   "message": "^The server had an error while processing your request\\.( Sorry about that!)?$",
+   "class": "B",
+   "fault": "BL-1301",
+   "source": "https://developers.openai.com/api/docs/guides/error-codes（标题）",
+   "passthrough": false
+  },
+  {
+   "id": "O-ovl-1",
+   "protocol": "openai",
+   "status": [
+    503
+   ],
+   "code": "server_is_overloaded",
+   "message": "^Model temporarily overloaded\\.?$",
+   "class": "B",
+   "fault": "BL-1305",
+   "source": "https://developers.openai.com/api/docs/guides/error-codes（标题，原文待核）",
+   "passthrough": false
+  },
+  {
+   "id": "A-param-v1",
+   "protocol": "claude",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^(messages|max_tokens|model|system|tools|tool_choice|thinking|temperature|top_p|top_k|metadata|stop_sequences)(\\.[\\w.]+)?: [\\x20-\\x7e]{1,300}$",
+   "class": "A1",
+   "fault": "BL-1403",
+   "passthrough": true,
+   "source": "v1 12-04 上线句式（参数校验句）"
+  },
+  {
+   "id": "O-ctx-v1",
+   "protocol": "openai",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "code": "context_length_exceeded",
+   "message": "^This model's maximum context length is {N} tokens\\. [\\x20-\\x7e]{1,300}$",
+   "class": "A1",
+   "fault": "BL-1401",
+   "passthrough": true,
+   "source": "v1 12-04 上线句式（O-ctx-2，二手）"
+  },
+  {
+   "id": "O-param-value-v1",
+   "protocol": "openai",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^Invalid value: '[^']{1,100}'\\. Supported values are: [\\x20-\\x7e]{1,300}$",
+   "class": "A1",
+   "fault": "BL-1403",
+   "passthrough": true,
+   "source": "v1 12-04 上线句式"
+  },
+  {
+   "id": "O-param-unsupported-v1",
+   "protocol": "openai",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^Unsupported parameter: '[\\w.\\[\\]]{1,100}' is not supported with this model\\.$",
+   "class": "A1",
+   "fault": "BL-1403",
+   "passthrough": true,
+   "source": "v1 12-04 上线句式"
+  },
+  {
+   "id": "O-param-unknown-v1",
+   "protocol": "openai",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^Unknown parameter: '[\\w.\\[\\]]{1,100}'\\.$",
+   "class": "A1",
+   "fault": "BL-1403",
+   "passthrough": true,
+   "source": "v1 12-04 上线句式"
+  },
+  {
+   "id": "O-param-missing-v1",
+   "protocol": "openai",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^Missing required parameter: '[\\w.\\[\\]]{1,100}'\\.$",
+   "class": "A1",
+   "fault": "BL-1403",
+   "passthrough": true,
+   "source": "v1 12-04 上线句式"
+  },
+  {
+   "id": "O-param-type-v1",
+   "protocol": "openai",
+   "status": [
+    400
+   ],
+   "type": "invalid_request_error",
+   "message": "^Invalid type for '[\\w.\\[\\]]{1,100}': expected [\\x20-\\x7e]{1,200}$",
+   "class": "A1",
+   "fault": "BL-1403",
+   "passthrough": true,
+   "source": "v1 12-04 上线句式"
+  }
+ ]
+}

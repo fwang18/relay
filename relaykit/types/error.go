@@ -99,6 +99,9 @@ type NewAPIError struct {
 	errorCode      ErrorCode
 	StatusCode     int
 	Metadata       json.RawMessage
+	// UpstreamBody is the raw error body an upstream returned, when one was
+	// read; hosts judge and log it but never send it to a client.
+	UpstreamBody string
 }
 
 // Unwrap enables errors.Is / errors.As to work with NewAPIError by exposing the underlying error.

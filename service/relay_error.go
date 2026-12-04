@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -157,6 +158,21 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 		other.SetAdmin("upstream_status", err.StatusCode)
 		other.SetAdmin("upstream_code", err.GetErrorCode())
 		other.SetAdmin("fault_source", "upstream")
+		fields := UpstreamErrorFieldsOf(err)
+		verdict := common.JudgeUpstreamError("claude", fields)
+		if verdict.Rule == nil {
+			verdict = common.JudgeUpstreamError("openai", fields)
+		}
+		other.SetAdmin("upstream_origin", verdict.Origin)
+		if verdict.Rule != nil {
+			other.SetAdmin("upstream_rule", verdict.Rule.ID)
+		}
+		if verdict.StrippedTail {
+			other.SetAdmin("stripped_tail", true)
+		}
+		if err.UpstreamBody != "" {
+			other.SetAdmin("upstream_raw", upstreamRawForLog(c, err.UpstreamBody))
+		}
 	} else {
 		other.SetAdmin("fault_source", "local")
 	}
@@ -172,13 +188,33 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	model.RecordErrorLog(c, userId, channelId, modelName, tokenName, relayErrorLogMessage(c, channelId, err), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
 }
 
+// upstreamRawLogLimit bounds other.admin_info.upstream_raw.
+const upstreamRawLogLimit = 2048
+
+var (
+	upstreamRawEmail = regexp.MustCompile(`[\w.+-]+@[\w-]+\.[\w.]+`)
+	upstreamRawKey   = regexp.MustCompile(`\b(sk|cr|key)-[A-Za-z0-9_\-]{6,}`)
+)
+
+// upstreamRawForLog is the upstream error body kept in the admin log, with
+// keys, e-mails and upstream hosts masked, cut to 2 KB.
+func upstreamRawForLog(c *gin.Context, body string) string {
+	body = common.MaskSensitiveInfo(body, common.UpstreamAddresses(c)...)
+	body = upstreamRawEmail.ReplaceAllString(body, "***@***")
+	body = upstreamRawKey.ReplaceAllString(body, "${1}-***")
+	if len(body) > upstreamRawLogLimit {
+		body = strings.ToValidUTF8(body[:upstreamRawLogLimit], "")
+	}
+	return body
+}
+
 // UpstreamErrorFieldsOf returns the vendor error fields an attempt received,
 // before any gateway wording is added to the message.
 func UpstreamErrorFieldsOf(err *types.NewAPIError) common.UpstreamErrorFields {
 	if err == nil {
 		return common.UpstreamErrorFields{}
 	}
-	fields := common.UpstreamErrorFields{Status: err.StatusCode, Message: err.Error()}
+	fields := common.UpstreamErrorFields{Status: err.StatusCode, Message: err.Error(), Body: err.UpstreamBody}
 	switch relayErr := err.RelayError.(type) {
 	case types.OpenAIError:
 		fields.Type = relayErr.Type
@@ -227,5 +263,7 @@ func RecordStreamErrorLog(c *gin.Context, relayInfo *relaycommon.RelayInfo, fiel
 	if fields.Code != "" {
 		openAIError.Code = fields.Code
 	}
-	RecordRelayErrorLog(c, common.GetContextKeyInt(c, constant.ContextKeyChannelId), types.WithOpenAIError(openAIError, status), relayInfo)
+	err := types.WithOpenAIError(openAIError, status)
+	err.UpstreamBody = fields.Body
+	RecordRelayErrorLog(c, common.GetContextKeyInt(c, constant.ContextKeyChannelId), err, relayInfo)
 }

@@ -967,7 +967,8 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 	if otherRatios == nil {
 		otherRatios = map[string]float64{}
 	}
-	if ratiosJSON, err := common.Marshal(otherRatios); err == nil {
+	// Only Banlv clients keep the gateway ratio header; direct clients see vendor headers only.
+	if ratiosJSON, err := common.Marshal(otherRatios); err == nil && common.IsBanlvClient(c) {
 		c.Header("X-New-Api-Other-Ratios", string(ratiosJSON))
 	}
 	if pinnedValue, exists := c.Get(pluginruntime.ContextKeyPinnedRoute); exists {
@@ -1033,6 +1034,12 @@ func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
 
 // respondTaskError 统一输出 Task 错误响应（含 429 限流提示改写）
 func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
+	if !common.IsBanlvClient(c) {
+		view := middleware.TaskErrorForClient(c, taskErr)
+		c.Set(common.RelayErrorProjectedKey, true)
+		c.JSON(view.HTTPStatus, &taskdto.TaskError{Code: view.Code, Message: view.Message, StatusCode: view.HTTPStatus})
+		return
+	}
 	if taskErr.StatusCode == http.StatusTooManyRequests {
 		taskErr.Message = i18n.T(c, i18n.MsgRelayGroupUpstreamSaturated)
 	}

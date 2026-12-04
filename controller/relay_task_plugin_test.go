@@ -76,19 +76,27 @@ export function buildSubmitRequest(){return {}} export function parseSubmitRespo
 		Task:      task,
 		RelayInfo: &relaycommon.RelayInfo{PriceData: priceData},
 	}
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodPost, "/vendor/jobs", strings.NewReader(`{"model":"model"}`))
-	c.Set(pluginruntime.ContextKeyPinnedRoute, pluginruntime.PinnedRoute{Plugin: plugin, Route: plugin.Meta.Routes[0]})
-	c.Set(pluginruntime.ContextKeyRouteRequest, pluginruntime.RouteRequestContext{Path: "/vendor/jobs", Method: http.MethodPost, Body: map[string]any{"kind": "json", "value": map[string]any{"model": "model"}}})
+	for _, tokenName := range []string{"办侣-mac", "direct"} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/vendor/jobs", strings.NewReader(`{"model":"model"}`))
+		c.Set("token_name", tokenName)
+		c.Set(pluginruntime.ContextKeyPinnedRoute, pluginruntime.PinnedRoute{Plugin: plugin, Route: plugin.Meta.Routes[0]})
+		c.Set(pluginruntime.ContextKeyRouteRequest, pluginruntime.RouteRequestContext{Path: "/vendor/jobs", Method: http.MethodPost, Body: map[string]any{"kind": "json", "value": map[string]any{"model": "model"}}})
 
-	presentTaskSubmission(c, outcome)
+		presentTaskSubmission(c, outcome)
 
-	assert.JSONEq(t, `{
-		"data":{"task_id":"task_public"},
-		"upstream":{"task_id":"upstream_private"}
-	}`, recorder.Body.String())
-	assert.JSONEq(t, `{"seconds":5}`, recorder.Header().Get("X-New-Api-Other-Ratios"))
+		assert.JSONEq(t, `{
+			"data":{"task_id":"task_public"},
+			"upstream":{"task_id":"upstream_private"}
+		}`, recorder.Body.String())
+		if tokenName == "direct" {
+			// A direct client sees no gateway headers.
+			assert.Empty(t, recorder.Header().Get("X-New-Api-Other-Ratios"))
+		} else {
+			assert.JSONEq(t, `{"seconds":5}`, recorder.Header().Get("X-New-Api-Other-Ratios"))
+		}
+	}
 }
 
 // The submit presenter may answer with the vendor's status; a native route that

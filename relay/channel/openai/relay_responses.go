@@ -37,6 +37,7 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 
 	info.ObserveResponseModel(responsesResponse.Model)
 	responseBody = rewriteSGLangResponsesCreatedAt(info, responseBody, "created_at", responsesResponse.CreatedAt)
+	responseBody = restoreClientResponsesFields(c, responseBody, "")
 
 	// 写入新的 response body
 	service.IOCopyBytesGracefully(c, resp, responseBody)
@@ -87,6 +88,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		}
 		if streamResponse.Response != nil {
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", streamResponse.Response.CreatedAt))
+			data = string(restoreClientResponsesFields(c, []byte(data), "response."))
 		}
 		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
 		if streamResponse.Type == "error" {
@@ -105,10 +107,10 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			if message == "" {
 				message = ojson.GetBytes([]byte(data), "message").String()
 			}
-			service.RecordStreamErrorLog(c, info, common.UpstreamErrorFields{Type: kind, Code: code, Message: message})
+			service.RecordStreamErrorLog(c, info, common.UpstreamErrorFields{Type: kind, Code: code, Message: message, Body: data})
 			fault := common.BanlvFaultOf(http.StatusBadGateway, code, kind, message, true)
 			if !common.IsBanlvClient(c) {
-				fault = fault.ForDirectClient(false, true, common.UpstreamErrorFields{Type: kind, Code: code, Message: message})
+				fault = fault.ForDirectClient(false, true, common.UpstreamErrorFields{Type: kind, Code: code, Message: message, Body: data})
 			}
 			requestID := c.GetString(common.RequestIdKey)
 			payload, marshalErr := common.Marshal(map[string]any{"type": "response.failed", "response": map[string]any{
@@ -140,6 +142,48 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
 	info.StreamStatus.RequireTerminal()
 	return accumulator.Finish(), nil
+}
+
+// clientEchoedResponsesFields are the request fields a response object echoes.
+// A provider may fill them with its own values; the client sees what it sent,
+// or null when it sent nothing, as the vendor's API answers.
+var clientEchoedResponsesFields = []string{"prompt_cache_key", "safety_identifier", "reasoning.effort"}
+
+const clientResponsesFieldsKey = "client_responses_echo_fields"
+
+// restoreClientResponsesFields sets the echoed fields of the response object
+// at prefix ("" or "response.") to the client's own request values.
+func restoreClientResponsesFields(c *gin.Context, payload []byte, prefix string) []byte {
+	sent, ok := c.Get(clientResponsesFieldsKey)
+	if !ok {
+		values := map[string]string{}
+		if storage, err := common.GetBodyStorage(c); err == nil {
+			if body, err := storage.Bytes(); err == nil {
+				for _, field := range clientEchoedResponsesFields {
+					if value := ojson.GetBytes(body, field); value.Exists() {
+						values[field] = value.Raw
+					}
+				}
+			}
+		}
+		c.Set(clientResponsesFieldsKey, values)
+		sent = values
+	}
+	values, _ := sent.(map[string]string)
+	for _, field := range clientEchoedResponsesFields {
+		path := prefix + field
+		if !ojson.GetBytes(payload, path).Exists() {
+			continue
+		}
+		raw, clientSent := values[field]
+		if !clientSent {
+			raw = "null"
+		}
+		if updated, err := ojson.SetRawBytes(payload, path, []byte(raw)); err == nil {
+			payload = updated
+		}
+	}
+	return payload
 }
 
 func rewriteSGLangResponsesCreatedAt(info *relaycommon.RelayInfo, payload []byte, path string, createdAt dto.IntValue) []byte {

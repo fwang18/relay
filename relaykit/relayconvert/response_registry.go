@@ -910,9 +910,13 @@ func convertOAIResponsesResponseToOAIChat(_ context.Context, _ convmeta.Meta, re
 	if err != nil {
 		return nil, nil, err
 	}
-	id := strings.TrimSpace(responsesResponse.ID)
+	// A chat client sees a chat completion id, as the vendor's chat API gives.
+	id := strings.TrimPrefix(strings.TrimSpace(responsesResponse.ID), "resp_")
 	if id == "" {
-		id = fmt.Sprintf("chatcmpl-%s", kitutil.GetUUID())
+		id = kitutil.GetUUID()
+	}
+	if !strings.HasPrefix(id, "chatcmpl-") {
+		id = "chatcmpl-" + id
 	}
 	return ResponsesResponseToChatCompletionsResponse(responsesResponse, id)
 }

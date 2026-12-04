@@ -84,7 +84,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	router := gin.New()
 	reachedSubmit := false
 	// The inner plugin router names wildcards by position.
-	router.POST("/vendor/jobs/:s2", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) {
+	router.POST("/vendor/jobs/:s2", pinTaskPluginRoute(plugin, 0), asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) {
 		reachedSubmit = true
 		requestContext, ok := c.MustGet(jsplugin.ContextKeyRouteRequest).(jsplugin.RouteRequestContext)
 		require.True(t, ok)
@@ -144,7 +144,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 			plugin := compileTaskRoutePlugin(t, tc.source)
 			router := gin.New()
 			reached := false
-			router.POST("/vendor/eval", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) {
+			router.POST("/vendor/eval", pinTaskPluginRoute(plugin, 0), asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) {
 				reached = true
 				request, ok := c.MustGet("task_request").(map[string]any)
 				require.True(t, ok)
@@ -226,7 +226,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 
 	router := gin.New()
 	var taskRequest any
-	router.POST("/vendor/uploads", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) {
+	router.POST("/vendor/uploads", pinTaskPluginRoute(plugin, 0), asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) {
 		taskRequest, _ = c.Get("task_request")
 		c.Status(http.StatusNoContent)
 	})
@@ -250,7 +250,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	assert.Equal(t, http.StatusUnsupportedMediaType, recorder.Code, "submit routes still refuse url-encoded forms")
 
 	// A route scoped to models reads the model from a JSON body.
-	router.POST("/vendor/scoped", pinTaskPluginRoute(plugin, 1), PrepareTaskPluginRoute(), func(c *gin.Context) {
+	router.POST("/vendor/scoped", pinTaskPluginRoute(plugin, 1), asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 	})
 	scoped := httptest.NewRequest(http.MethodPost, "/vendor/scoped", bytes.NewReader(body.Bytes()))
@@ -302,7 +302,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 			}
 			plugin := compileTaskRoutePlugin(t, source)
 			router := gin.New()
-			router.POST("/vendor/batch", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) {
+			router.POST("/vendor/batch", pinTaskPluginRoute(plugin, 0), asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) {
 				decodeRan = true
 				assert.Equal(t, "gpt-5.5", c.GetString("resolved_task_model"))
 				c.Status(http.StatusNoContent)
@@ -338,7 +338,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 `)
 	reached := false
 	router := gin.New()
-	router.POST("/vendor/batch", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) {
+	router.POST("/vendor/batch", pinTaskPluginRoute(plugin, 0), asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) {
 		reached = true
 		c.Status(http.StatusNoContent)
 	})
@@ -370,7 +370,7 @@ export function buildQueryRequest() { return {url: "https://example.com"}; }
 export function parseTaskResult() { return {status: "SUCCESS"}; }
 `)
 	router := gin.New()
-	router.POST("/vendor/batch", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) {
+	router.POST("/vendor/batch", pinTaskPluginRoute(plugin, 0), asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 	})
 	request := httptest.NewRequest(http.MethodPost, "/vendor/batch", strings.NewReader(`{"model":"gpt-5.6"}`))
@@ -905,7 +905,7 @@ func TestRequestBodyFailuresReportTheirCause(t *testing.T) {
 	router.POST("/v1/tasks/:key", PrepareTaskPluginSubmit(), reached)
 	router.POST("/vendor/jobs", func(c *gin.Context) {
 		c.Set(jsplugin.ContextKeyPinnedRoute, jsplugin.PinnedRoute{Plugin: routePlugin})
-	}, PrepareTaskPluginRoute(), reached)
+	}, asBanlvToken(PrepareTaskPluginRoute()), reached)
 	oversized := `{"model":"gpt-x","prompt":"` + strings.Repeat("a", 1<<20) + `"}`
 	tests := []struct {
 		name    string
@@ -1265,7 +1265,7 @@ export function buildQueryRequest() { return {url: "https://example.com"}; }
 export function parseTaskResult() { return {status: "SUCCESS"}; }
 `)
 	router := gin.New()
-	router.POST("/vendor/binary", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) {
+	router.POST("/vendor/binary", pinTaskPluginRoute(plugin, 0), asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) {
 		body, err := io.ReadAll(c.Request.Body)
 		require.NoError(t, err)
 		assert.Equal(t, []byte{0, 1, 2, 3}, body)
@@ -1323,7 +1323,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 			c.Set("id", 7)
 			c.Next()
 		},
-		PrepareTaskPluginRoute(),
+		asBanlvToken(PrepareTaskPluginRoute()),
 		func(c *gin.Context) {
 			nextHandlerCalled = true
 			c.Status(http.StatusTeapot)
@@ -1362,7 +1362,7 @@ export function buildSubmitRequest(){return {}} export function parseSubmitRespo
 `)
 	router := gin.New()
 	reached := false
-	router.POST("/vendor/query", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) { reached = true })
+	router.POST("/vendor/query", pinTaskPluginRoute(plugin, 0), asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) { reached = true })
 	request := httptest.NewRequest(http.MethodPost, "/vendor/query", strings.NewReader(`{}`))
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
@@ -1381,7 +1381,7 @@ export function buildSubmitRequest(){return {}} export function parseSubmitRespo
 `)
 	router := gin.New()
 	reached := false
-	router.POST("/vendor/submit", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) { reached = true })
+	router.POST("/vendor/submit", pinTaskPluginRoute(plugin, 0), asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) { reached = true })
 	request := httptest.NewRequest(http.MethodPost, "/vendor/submit", strings.NewReader(`{}`))
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
@@ -1435,7 +1435,7 @@ export const native = {status: function(ctx, task) { return {id: task.task_id}; 
 			c.Set("id", 7)
 			c.Next()
 		},
-		PrepareTaskPluginRoute(),
+		asBanlvToken(PrepareTaskPluginRoute()),
 	)
 
 	legacyRecorder := httptest.NewRecorder()
@@ -1473,35 +1473,54 @@ export const native = {error: function(ctx, error) {
 	return {path: ctx.path, code: error.code, message: error.message, status: error.httpStatus, retryable: error.retryable, keys: Object.keys(error).sort()};
 }};
 `)
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodPost, "/vendor/failure", strings.NewReader(`{"credential":"do-not-copy"}`))
-	c.Set(jsplugin.ContextKeyPinnedRoute, jsplugin.PinnedRoute{Plugin: plugin})
-	c.Set(jsplugin.ContextKeyRouteRequest, jsplugin.RouteRequestContext{
-		Path: "/vendor/failure", Method: http.MethodPost, Params: map[string]string{}, Query: map[string][]string{},
-	})
+	for _, testCase := range []struct {
+		tokenName  string
+		wantStatus int
+		want       string
+	}{
+		{"办侣-test", http.StatusBadGateway, `{
+		  "path": "/vendor/failure",
+		  "code": "BL-1901",
+		  "message": "[BL-1901] 线路波动，请稍后重试。 (request id: )",
+		  "status": 502,
+		  "retryable": true,
+		  "keys": ["code", "httpStatus", "message", "requestId", "retryable"]
+		}`},
+		// A direct client sees the vendor-style error of the other routes,
+		// with no fault code.
+		{"direct", http.StatusInternalServerError, `{
+		  "path": "/vendor/failure",
+		  "code": "server_error",
+		  "message": "The server had an error while processing your request. Sorry about that!",
+		  "status": 500,
+		  "retryable": true,
+		  "keys": ["code", "httpStatus", "message", "requestId", "retryable"]
+		}`},
+	} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/vendor/failure", strings.NewReader(`{"credential":"do-not-copy"}`))
+		c.Set("token_name", testCase.tokenName)
+		c.Set(jsplugin.ContextKeyPinnedRoute, jsplugin.PinnedRoute{Plugin: plugin})
+		c.Set(jsplugin.ContextKeyRouteRequest, jsplugin.RouteRequestContext{
+			Path: "/vendor/failure", Method: http.MethodPost, Params: map[string]string{}, Query: map[string][]string{},
+		})
 
-	handled := RespondTaskPluginError(c, &dto.TaskError{
-		Code:       "upstream_credential_failure",
-		Message:    "https://user:password@upstream.invalid?token=secret",
-		Data:       map[string]any{"authorization": "Bearer secret"},
-		StatusCode: http.StatusBadGateway,
-		Error:      assert.AnError,
-	})
+		handled := RespondTaskPluginError(c, &dto.TaskError{
+			Code:       "upstream_credential_failure",
+			Message:    "https://user:password@upstream.invalid?token=secret",
+			Data:       map[string]any{"authorization": "Bearer secret"},
+			StatusCode: http.StatusBadGateway,
+			Error:      assert.AnError,
+		})
 
-	assert.True(t, handled)
-	assert.Equal(t, http.StatusBadGateway, recorder.Code)
-	assert.JSONEq(t, `{
-	  "path": "/vendor/failure",
-	  "code": "BL-1901",
-	  "message": "[BL-1901] 线路波动，请稍后重试。 (request id: )",
-	  "status": 502,
-	  "retryable": true,
-	  "keys": ["code", "httpStatus", "message", "requestId", "retryable"]
-	}`, recorder.Body.String())
-	assert.NotContains(t, recorder.Body.String(), "upstream.invalid")
-	assert.NotContains(t, recorder.Body.String(), "secret")
-	assert.NotContains(t, recorder.Body.String(), "password")
+		assert.True(t, handled)
+		assert.Equal(t, testCase.wantStatus, recorder.Code)
+		assert.JSONEq(t, testCase.want, recorder.Body.String())
+		assert.NotContains(t, recorder.Body.String(), "upstream.invalid")
+		assert.NotContains(t, recorder.Body.String(), "secret")
+		assert.NotContains(t, recorder.Body.String(), "password")
+	}
 }
 
 func TestTaskPluginErrorFallbackIsSanitized(t *testing.T) {
@@ -1517,6 +1536,7 @@ func TestTaskPluginErrorFallbackIsSanitized(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest(http.MethodPost, "/vendor/failure", nil)
+			c.Set("token_name", "办侣-test")
 			c.Set(common.RequestIdKey, "fallback-req")
 			c.Set(jsplugin.ContextKeyPinnedRoute, jsplugin.PinnedRoute{Plugin: plugin})
 			c.Set(jsplugin.ContextKeyRouteRequest, jsplugin.RouteRequestContext{
@@ -1526,7 +1546,7 @@ func TestTaskPluginErrorFallbackIsSanitized(t *testing.T) {
 
 			abortWithOpenAiMessage(c, http.StatusBadGateway, "https://user:password@upstream.invalid?token=secret")
 
-			assert.Equal(t, http.StatusBadGateway, recorder.Code)
+			assert.Equal(t, http.StatusServiceUnavailable, recorder.Code, "a Banlv client gets the fault-code status")
 			assert.JSONEq(t, `{"code":"BL-1901","message":"[BL-1901] 线路波动，请稍后重试。 (request id: fallback-req)","data":null}`, recorder.Body.String())
 			assert.NotContains(t, recorder.Body.String(), "upstream.invalid")
 			assert.NotContains(t, recorder.Body.String(), "renderer secret")
@@ -1570,7 +1590,7 @@ func TestSunoFetchEmptyIDsReturnsSuccessfulEmptyArray(t *testing.T) {
 	router.POST(
 		"/suno/fetch",
 		pinTaskPluginRoute(plugin, 1),
-		PrepareTaskPluginRoute(),
+		asBanlvToken(PrepareTaskPluginRoute()),
 		func(c *gin.Context) {
 			nextHandlerCalled = true
 			c.Status(http.StatusTeapot)
@@ -1602,7 +1622,7 @@ export function buildQueryRequest() { return {url: "https://example.com"}; }
 export function parseTaskResult() { return {status: "SUCCESS"}; }
 `)
 	router := gin.New()
-	router.POST("/vendor/jobs", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) {
+	router.POST("/vendor/jobs", pinTaskPluginRoute(plugin, 0), asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 	})
 	request := httptest.NewRequest(http.MethodPost, "/vendor/jobs", strings.NewReader(`{"prompt":"x"}`))
@@ -1642,7 +1662,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 		c.Set(common.RequestIdKey, "native-error-req")
 		c.Next()
 	})
-	router.POST("/vendor/jobs", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) {
+	router.POST("/vendor/jobs", pinTaskPluginRoute(plugin, 0), asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 	})
 	request := httptest.NewRequest(http.MethodPost, "/vendor/jobs", strings.NewReader(`{"prompt":"x"}`))
@@ -1670,7 +1690,7 @@ export function buildQueryRequest() { return {url: "https://example.com"}; }
 export function parseTaskResult() { return {status: "SUCCESS"}; }
 `)
 	router := gin.New()
-	router.POST("/vendor/jobs", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) {
+	router.POST("/vendor/jobs", pinTaskPluginRoute(plugin, 0), asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 	})
 	request := httptest.NewRequest(http.MethodPost, "/vendor/jobs", strings.NewReader(`{"model":"detail-model"}`))
@@ -1701,7 +1721,7 @@ export function buildQueryRequest() { return {url: "https://example.com"}; }
 export function parseTaskResult() { return {status: "SUCCESS"}; }
 `)
 	router := gin.New()
-	router.POST("/vendor/jobs", pinTaskPluginRoute(plugin, 0), PrepareTaskPluginRoute(), func(c *gin.Context) {
+	router.POST("/vendor/jobs", pinTaskPluginRoute(plugin, 0), asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 	})
 	request := httptest.NewRequest(http.MethodPost, "/vendor/jobs", strings.NewReader(`{}`))
@@ -1733,6 +1753,7 @@ func TestTaskPluginErrorFallbackMessageIncludesRequestID(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/vendor/failure", nil)
+	c.Set("token_name", "办侣-test")
 	c.Set(common.RequestIdKey, "req-fallback-1")
 	c.Set(jsplugin.ContextKeyPinnedRoute, jsplugin.PinnedRoute{Plugin: plugin})
 	c.Set(jsplugin.ContextKeyRouteRequest, jsplugin.RouteRequestContext{
@@ -2042,6 +2063,15 @@ export const protocols = {
   },
 };
 `, key, key, version, models, protocolClaim, protocol, parseRequestBody, presenters)
+}
+
+// asBanlvToken runs a handler for a Banlv token, whose errors follow the
+// fault-code contract these tests assert.
+func asBanlvToken(handler gin.HandlerFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Set("token_name", "办侣-test")
+		handler(c)
+	}
 }
 
 func pinTaskPluginRoute(plugin *jsplugin.LoadedPlugin, routeIndex int) gin.HandlerFunc {
@@ -2427,7 +2457,7 @@ func sharedTaskPluginRouteRouter(t *testing.T, plugins ...*jsplugin.LoadedPlugin
 			c.Set(jsplugin.ContextKeyPinnedRoute, jsplugin.PinnedRoute{Generation: generation, Plugin: group.Bindings[0].Plugin, Route: group.Bindings[0].Route, Candidates: group.Bindings})
 			c.Set("id", 7)
 			c.Next()
-		}, PrepareTaskPluginRoute(), func(c *gin.Context) {
+		}, asBanlvToken(PrepareTaskPluginRoute()), func(c *gin.Context) {
 			pinned := c.MustGet(jsplugin.ContextKeyPinnedRoute).(jsplugin.PinnedRoute)
 			candidates := make([]string, 0, len(pinned.Candidates))
 			for _, candidate := range pinned.Candidates {

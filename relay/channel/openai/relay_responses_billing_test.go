@@ -706,3 +706,40 @@ func TestAzureHostedWebSearch(t *testing.T) {
 		})
 	}
 }
+
+// A provider's own prompt_cache_key, safety_identifier and reasoning.effort
+// never reach the client: it sees what it sent, or null like the vendor's API.
+func TestOaiResponsesHandlerEchoesClientFieldsOnly(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstream := `{"id":"resp_1","object":"response","model":"gpt-5.1","output":[],` +
+		`"prompt_cache_key":"provider-key","safety_identifier":"user-provider","reasoning":{"effort":"max","summary":"detailed"},` +
+		`"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`
+	for _, tc := range []struct {
+		name, request, want string
+	}{
+		{"client sent its own values", `{"model":"gpt-5.1","input":"hi","prompt_cache_key":"mine","reasoning":{"effort":"high"}}`,
+			`{"prompt_cache_key":"mine","safety_identifier":null,"reasoning":{"effort":"high","summary":"detailed"}}`},
+		{"client sent none", `{"model":"gpt-5.1","input":"hi"}`,
+			`{"prompt_cache_key":null,"safety_identifier":null,"reasoning":{"effort":null,"summary":"detailed"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(tc.request))
+			c.Request.Header.Set("Content-Type", "application/json")
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(upstream)),
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+			}
+
+			_, apiErr := OaiResponsesHandler(c, &relaycommon.RelayInfo{OriginModelName: "gpt-5.1"}, resp)
+			require.Nil(t, apiErr)
+			var got map[string]any
+			require.NoError(t, common.Unmarshal(w.Body.Bytes(), &got))
+			echoed, err := common.Marshal(map[string]any{"prompt_cache_key": got["prompt_cache_key"], "safety_identifier": got["safety_identifier"], "reasoning": got["reasoning"]})
+			require.NoError(t, err)
+			assert.JSONEq(t, tc.want, string(echoed))
+		})
+	}
+}

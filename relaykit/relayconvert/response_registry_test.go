@@ -158,6 +158,7 @@ func TestConvertResponseDirectConverters(t *testing.T) {
 	assert.Equal(t, ConverterOpenAIResponsesToOpenAIChat, toChat.Converter)
 	assert.Equal(t, ResponseConverterQualityGood, toChat.Quality)
 	require.IsType(t, &dto.OpenAITextResponse{}, toChat.Value)
+	assert.Equal(t, "chatcmpl-1", toChat.Value.(*dto.OpenAITextResponse).Id, "a chat client sees a chat completion id")
 	assert.Equal(t, 10, toChat.Usage.TotalTokens)
 	require.NotNil(t, toChat.Usage.BillingUsage)
 	require.NotNil(t, toChat.Usage.BillingUsage.OpenAIUsage)
