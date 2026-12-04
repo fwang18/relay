@@ -74,8 +74,12 @@ func TestDirectClientSeesOfficialOrSiteErrorsOnly(t *testing.T) {
 		wantMessage, wantCode string
 	}{
 		// Official sentences pass through unchanged.
+		{"anthropic parameter check", true, true, 400, "invalid_request_error", "", "max_tokens: Field required",
+			ErrorStyleOfficialPassthrough, "invalid_request_error", 400, "max_tokens: Field required", ""},
+		// Official wording held back on purpose: a thinking signature mismatch
+		// here means the conversation changed accounts (12-04).
 		{"anthropic thinking signature", true, true, 400, "invalid_request_error", "", "messages.4.content.0: Invalid `signature` in `thinking` block",
-			ErrorStyleOfficialPassthrough, "invalid_request_error", 400, "messages.4.content.0: Invalid `signature` in `thinking` block", ""},
+			ErrorStyleSiteText, "invalid_request_error", 400, "这个模型不支持这次请求", ""},
 		{"anthropic prompt too long", true, true, 400, "invalid_request_error", "", "prompt is too long: 210345 tokens > 200000 maximum",
 			ErrorStyleOfficialPassthrough, "invalid_request_error", 400, "prompt is too long: 210345 tokens > 200000 maximum", ""},
 		{"anthropic overloaded", true, true, 529, "overloaded_error", "", "Overloaded",
@@ -103,15 +107,17 @@ func TestDirectClientSeesOfficialOrSiteErrorsOnly(t *testing.T) {
 		{"saturated", true, true, 429, "", "", "All providers are saturated; retry shortly (request id: x)",
 			ErrorStyleOfficialMimic, "overloaded_error", 529, "Overloaded", ""},
 		{"load saturated chinese", false, true, 503, "", "", "当前分组上游负载已饱和，请稍后再试",
-			ErrorStyleOfficialMimic, "server_error", 500, officialOpenAIServerError, "server_error"},
+			ErrorStyleOfficialMimic, "service_unavailable_error", 503, officialOpenAIOverloaded, "server_is_overloaded"},
+		{"provider overloaded openai", false, true, 429, "", "", "Service resources busy. please try again later.",
+			ErrorStyleOfficialMimic, "service_unavailable_error", 503, officialOpenAIOverloaded, "server_is_overloaded"},
 		{"model unavailable chinese", true, true, 503, "", "", "该模型暂不可用",
-			ErrorStyleOfficialMimic, "api_error", 500, "Internal server error", ""},
+			ErrorStyleOfficialMimic, "overloaded_error", 529, "Overloaded", ""},
 		{"client anomaly", true, true, 400, "", "", "我们检测到您的客户端存在异常，请使用标准 Claude Code 客户端请求。",
 			ErrorStyleOfficialMimic, "api_error", 500, "Internal server error", ""},
 		{"standard client wording", true, true, 400, "invalid_request_error", "", "请使用标准 Claude Code 客户端",
 			ErrorStyleSiteText, "invalid_request_error", 400, "这个模型不支持这次请求", ""},
 		{"banned upstream account", true, true, 503, "", "", "用户已被封禁 ( ) (cch_session_id: 1) (request id: x)",
-			ErrorStyleOfficialMimic, "api_error", 500, "Internal server error", ""},
+			ErrorStyleOfficialMimic, "overloaded_error", 529, "Overloaded", ""},
 		{"response time threshold", false, true, 408, "", "channel:response_time_exceeded", "response time 119.99s exceeds the threshold of 60.00s",
 			ErrorStyleOfficialMimic, "server_error", 500, officialOpenAIServerError, "server_error"},
 		{"upstream moderation", true, true, 400, "", "", "request blocked by moderation policy (request id: x)",
@@ -175,7 +181,7 @@ func TestMaskRelayErrorJSONForDirectClient(t *testing.T) {
 
 	leaky := []byte(`{"error":{"message":"当前分组上游负载已饱和 (request id: abc)","type":"new_api_error","code":"","request_id":"abc"}}`)
 	out = MaskRelayErrorJSONFor(leaky, 503, "rid", true, true)
-	assert.JSONEq(t, `{"error":{"message":"`+officialOpenAIServerError+`","type":"server_error","param":null,"code":"server_error"}}`, string(out))
+	assert.JSONEq(t, `{"error":{"message":"`+officialOpenAIOverloaded+`","type":"service_unavailable_error","param":null,"code":"server_is_overloaded"}}`, string(out))
 
 	failed := []byte(`{"type":"response.failed","response":{"id":"resp_1","error":{"code":"context_length_exceeded","message":"上游说太长了"}}}`)
 	out = MaskRelayErrorJSONFor(failed, 0, "rid", true, true)

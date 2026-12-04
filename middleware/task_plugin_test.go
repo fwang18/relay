@@ -975,15 +975,18 @@ func TestRequestBodyFailuresReportTheirCause(t *testing.T) {
 
 			assert.Equal(t, testCase.status, recorder.Code)
 			if testCase.path != "/v1/tasks/generic-entry-test" {
-				wantCode := "BL-1403"
+				// Task plugin routes keep fault codes; model routes show the site's text.
+				want := "这个模型不支持这次请求"
 				if testCase.status == http.StatusRequestEntityTooLarge {
-					wantCode = "BL-1404"
+					want = "附件太大或格式不支持"
 				}
-				codeField := "banlv_code"
 				if testCase.path == "/vendor/jobs" {
-					codeField = "code"
+					want = `"code":"BL-1403"`
+					if testCase.status == http.StatusRequestEntityTooLarge {
+						want = `"code":"BL-1404"`
+					}
 				}
-				assert.Contains(t, recorder.Body.String(), `"`+codeField+`":"`+wantCode+`"`)
+				assert.Contains(t, recorder.Body.String(), want)
 				assert.NotContains(t, recorder.Body.String(), testCase.message)
 			} else {
 				assert.Contains(t, recorder.Body.String(), `"message":"`+testCase.message)
@@ -1097,7 +1100,7 @@ func TestPrepareTaskPluginEndpointRejectsModelDriftBeforeDistribution(t *testing
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
 	errObj, _ := payload["error"].(map[string]any)
 	require.NotNil(t, errObj)
-	assert.Equal(t, "BL-1403", errObj["banlv_code"])
+	assert.Equal(t, "这个模型不支持这次请求", errObj["message"])
 	assert.NotContains(t, fmt.Sprint(errObj["message"]), `outside-model`)
 }
 
@@ -1770,7 +1773,7 @@ func TestPrepareTaskPluginEndpointSurfacesDecodeHookMessage(t *testing.T) {
 	router.ServeHTTP(recorder, request)
 
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-	assert.Contains(t, recorder.Body.String(), `"banlv_code":"BL-1403"`)
+	assert.Contains(t, recorder.Body.String(), "这个模型不支持这次请求")
 	assert.NotContains(t, recorder.Body.String(), "model is required")
 	assert.NotContains(t, recorder.Body.String(), "Invalid task protocol request")
 }
@@ -1846,7 +1849,7 @@ func TestPinTaskPluginEndpointRejectsUnsupportedRequestForms(t *testing.T) {
 			errObj, ok := payload["error"].(map[string]any)
 			require.True(t, ok)
 			message, _ := errObj["message"].(string)
-			assert.Contains(t, message, "[BL-1403]")
+			assert.Equal(t, "这个模型不支持这次请求", message)
 			assert.NotContains(t, message, testCase.message)
 			assert.False(t, reachedPrepare)
 			assert.False(t, quotaConsumed)
@@ -1879,7 +1882,7 @@ func TestPinTaskPluginEndpointMalformedStreamStillFailsInPrepare(t *testing.T) {
 	router.ServeHTTP(recorder, request)
 
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-	assert.Contains(t, recorder.Body.String(), `"banlv_code":"BL-1403"`)
+	assert.Contains(t, recorder.Body.String(), "这个模型不支持这次请求")
 	assert.NotContains(t, recorder.Body.String(), "stream must be a boolean")
 	assert.False(t, reachedNext)
 }
@@ -2107,7 +2110,7 @@ func TestPrepareTaskPluginEndpointFiltersEachSharedCandidate(t *testing.T) {
 			router.ServeHTTP(recorder, request)
 			if tc.wantError != "" {
 				assert.Equal(t, http.StatusBadRequest, recorder.Code)
-				assert.Contains(t, recorder.Body.String(), `"banlv_code":"BL-1403"`)
+				assert.Contains(t, recorder.Body.String(), "这个模型不支持这次请求")
 				assert.NotContains(t, recorder.Body.String(), tc.wantError)
 				assert.Empty(t, gotKeys)
 			} else {
@@ -2377,7 +2380,7 @@ func TestRouteTaskPluginEndpointUsesSelectedChannel(t *testing.T) {
 							assert.Equal(t, status, recorder.Code, recorder.Body.String())
 							assert.Equal(t, status == http.StatusNoContent, reached)
 							if tc.decoderRejects && status == http.StatusBadRequest {
-								assert.Contains(t, recorder.Body.String(), "[BL-1403]")
+								assert.Contains(t, recorder.Body.String(), "这个模型不支持这次请求")
 								assert.NotContains(t, recorder.Body.String(), "plugin rejected this request")
 							}
 						})

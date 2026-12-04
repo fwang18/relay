@@ -31,8 +31,10 @@ func TestRawRelayErrorEventsHideUpstreamDetails(t *testing.T) {
 			require.NoError(t, tc.write(c, tc.payload))
 			require.NotContains(t, recorder.Body.String(), "example.invalid")
 			require.NotContains(t, recorder.Body.String(), "private")
-			require.Contains(t, recorder.Body.String(), "["+tc.want+"] 线路波动，请稍后重试。 (request id: local-trace)")
-			require.Contains(t, recorder.Body.String(), `"code":"`+tc.want+`"`)
+			// A direct client sees a vendor-style server error.
+			require.Contains(t, recorder.Body.String(), "The server had an error while processing your request. Sorry about that!")
+			require.Contains(t, recorder.Body.String(), `"code":"server_error"`)
+			require.NotContains(t, recorder.Body.String(), "BL-")
 			if tc.name == "responses" {
 				require.Contains(t, recorder.Body.String(), `"id":"resp_keep"`)
 			}

@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
@@ -278,7 +280,13 @@ func maskStreamError(c *gin.Context, data []byte) []byte {
 	if c.GetBool(common.RelayErrorProjectedKey) {
 		return data
 	}
-	return common.MaskRelayErrorJSONFor(data, 0, c.GetString(common.RequestIdKey), true, !common.IsBanlvClient(c))
+	masked := common.MaskRelayErrorJSONFor(data, 0, c.GetString(common.RequestIdKey), true, !common.IsBanlvClient(c))
+	if !bytes.Equal(masked, data) {
+		if fields, ok := common.RelayErrorFieldsOfJSON(data); ok {
+			service.RecordStreamErrorLog(c, nil, fields)
+		}
+	}
+	return masked
 }
 
 func PingData(c *gin.Context) error {

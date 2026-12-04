@@ -335,12 +335,15 @@ func TestDistributeHidesTaskPluginDetailsButLogsDiagnostics(t *testing.T) {
 				recorder := httptest.NewRecorder()
 				router.ServeHTTP(recorder, request)
 
-				require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
-				requestID := recorder.Header().Get(common.RequestIdKey)
+				// A direct client sees the site's own "no such model" error.
+				require.Equal(t, http.StatusNotFound, recorder.Code)
+				publicID := recorder.Header().Get("X-Request-Id")
+				requestID := strings.TrimPrefix(publicID, "req_")
 				require.NotEmpty(t, requestID)
-				assert.Contains(t, recorder.Body.String(), `"banlv_code":"BL-1201"`)
-				assert.Contains(t, recorder.Body.String(), "[BL-1201]")
-				assert.Contains(t, recorder.Body.String(), "(request id: "+requestID+")")
+				require.NotEqual(t, publicID, requestID)
+				assert.Empty(t, recorder.Header().Get(common.RequestIdKey))
+				assert.Contains(t, recorder.Body.String(), "没有这个模型，请换一个模型")
+				assert.NotContains(t, recorder.Body.String(), "BL-")
 				assert.NotContains(t, recorder.Body.String(), "disable or override")
 				for _, key := range keys {
 					assert.NotContains(t, recorder.Body.String(), key)

@@ -2,6 +2,8 @@ package service
 
 import (
 	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -147,6 +149,10 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	other.SetPublic("error_code", err.GetErrorCode())
 	other.SetPublic("status_code", err.StatusCode)
 	other.SetPublic("banlv_code", fault.Code)
+	other.SetPublic("client_view", relayErrorClientView(c, fault, upstream, err))
+	if c.GetBool(streamErrorLoggedKey) {
+		other.SetAdmin("fault_stage", "mid_stream")
+	}
 	if upstream {
 		other.SetAdmin("upstream_status", err.StatusCode)
 		other.SetAdmin("upstream_code", err.GetErrorCode())
@@ -185,4 +191,41 @@ func UpstreamErrorFieldsOf(err *types.NewAPIError) common.UpstreamErrorFields {
 		fields.Message = relayErr.Message
 	}
 	return fields
+}
+
+const streamErrorLoggedKey = "relay_stream_error_logged"
+
+// relayErrorClientView names what the client saw: official (the vendor's own
+// sentence), mimic (a vendor-style error), zh (the site's text) or banlv.
+func relayErrorClientView(c *gin.Context, fault common.BanlvFault, upstream bool, err *types.NewAPIError) string {
+	if common.IsBanlvClient(c) {
+		return "banlv"
+	}
+	claude := c.Request != nil && c.Request.URL != nil && strings.HasPrefix(c.Request.URL.Path, "/v1/messages")
+	switch fault.ForDirectClient(claude, upstream, UpstreamErrorFieldsOf(err)).Style {
+	case common.ErrorStyleOfficialPassthrough:
+		return "official"
+	case common.ErrorStyleSiteText:
+		return "zh"
+	default:
+		return "mimic"
+	}
+}
+
+// RecordStreamErrorLog writes the error log of an upstream error that arrived
+// inside a stream already sent to the client, once per request.
+func RecordStreamErrorLog(c *gin.Context, relayInfo *relaycommon.RelayInfo, fields common.UpstreamErrorFields) {
+	if c == nil || c.GetBool(streamErrorLoggedKey) {
+		return
+	}
+	c.Set(streamErrorLoggedKey, true)
+	status := fields.Status
+	if status < 400 {
+		status = http.StatusBadGateway
+	}
+	openAIError := types.OpenAIError{Message: fields.Message, Type: fields.Type}
+	if fields.Code != "" {
+		openAIError.Code = fields.Code
+	}
+	RecordRelayErrorLog(c, common.GetContextKeyInt(c, constant.ContextKeyChannelId), types.WithOpenAIError(openAIError, status), relayInfo)
 }

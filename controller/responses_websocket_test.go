@@ -223,7 +223,7 @@ func TestResponsesWSRequestRunnerRejectsRevokedCredentials(t *testing.T) {
 				return nil
 			})
 			require.NotNil(t, apiError)
-			assert.Equal(t, tc.status, apiError.StatusCode)
+			assert.Equal(t, tc.status, apiError.StatusCode, apiError.Error())
 			assert.False(t, called)
 			assert.NotContains(t, apiError.Error(), token.Key)
 		})
@@ -245,7 +245,8 @@ func TestResponsesWSRequestRunnerUsesExistingMemoryRateLimit(t *testing.T) {
 	require.NotNil(t, apiError)
 	assert.Equal(t, http.StatusTooManyRequests, apiError.StatusCode)
 	message := i18n.Translate("", i18n.MsgRateLimitTotalReached, map[string]any{"Minutes": 1, "Max": 1})
-	assert.Equal(t, common.BanlvFaultOf(http.StatusTooManyRequests, "", "", message, false).PublicMessage("limited", false), apiError.Error())
+	direct := common.BanlvFaultOf(http.StatusTooManyRequests, "", "", message, false).ForDirectClient(false, false, common.UpstreamErrorFields{Status: http.StatusTooManyRequests})
+	assert.Equal(t, direct.PublicMessage("limited", false), apiError.Error())
 	assert.Equal(t, 1, called)
 }
 
@@ -850,8 +851,12 @@ func TestResponsesWebSocketInitialUpstreamRejectionRefundsReservation(t *testing
 			assert.Equal(t, "error", rejection["type"])
 			assert.Equal(t, float64(tc.status), rejection["status"])
 			rejectionError, _ := rejection["error"].(map[string]any)
-			assert.Equal(t, "banlv_error", rejectionError["type"])
-			assert.Equal(t, tc.wantFault, rejectionError["banlv_code"])
+			assert.NotContains(t, rejectionError, "banlv_code")
+			if code := directFaultCode[tc.wantFault]; code == "" {
+				assert.Nil(t, rejectionError["code"])
+			} else {
+				assert.Equal(t, code, rejectionError["code"])
+			}
 			assert.NotContains(t, fmt.Sprint(rejectionError["message"]), "upstream rejected")
 			assert.Equal(t, 2000, <-preConsumed, "the rejected request reserved quota before contacting upstream")
 			deadline := time.NewTimer(3 * time.Second)
@@ -945,7 +950,8 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 					require.NoError(t, response.Body.Close())
 					assert.Equal(t, http.StatusOK, response.StatusCode)
 					if tc.wantFault != "" {
-						assert.Contains(t, string(body), `"banlv_code":"`+tc.wantFault+`"`)
+						assert.NotContains(t, string(body), "banlv_code")
+						assert.Contains(t, string(body), `"code":"`+directFaultCode[tc.wantFault]+`"`)
 						assert.NotContains(t, string(body), "sensitive upstream detail")
 						assert.NotContains(t, string(body), "Input too long")
 					} else {
@@ -957,11 +963,11 @@ func TestResponsesStreamOutcomesPreserveAccounting(t *testing.T) {
 						actual, err := common.Marshal(readResponsesWSTestEvent(t, fixture.client))
 						require.NoError(t, err)
 						if tc.wantFault != "" && (strings.Contains(expected, `"type":"error"`) || strings.Contains(expected, `"error":{`)) {
-							wantPath := "error.banlv_code"
+							wantPath := "error.code"
 							if strings.Contains(expected, `"type":"response.failed"`) {
-								wantPath = "response.error.banlv_code"
+								wantPath = "response.error.code"
 							}
-							assert.Equal(t, tc.wantFault, gjson.GetBytes(actual, wantPath).String())
+							assert.Equal(t, directFaultCode[tc.wantFault], gjson.GetBytes(actual, wantPath).String())
 							assert.NotContains(t, string(actual), "sensitive upstream detail")
 						} else {
 							assert.JSONEq(t, expected, string(actual), "non-error upstream frames must be delivered once and unchanged")
@@ -1058,7 +1064,12 @@ func TestResponsesHTTPHealthCountsFinalResult(t *testing.T) {
 			fixture.closeAndWait(t)
 			assert.Equal(t, int64(tc.attempts), attempts.Load())
 			if !tc.success {
-				assert.Equal(t, tc.firstStatus, response.StatusCode)
+				wantStatus := tc.firstStatus
+				if tc.code == "invalid_api_key" {
+					// A provider credential failure is this site's fault.
+					wantStatus = http.StatusInternalServerError
+				}
+				assert.Equal(t, wantStatus, response.StatusCode)
 			} else {
 				assert.Equal(t, http.StatusOK, response.StatusCode)
 			}
@@ -1123,7 +1134,7 @@ func TestResponsesWebSocketAmbiguousControlErrorClosesAndSettlesOnce(t *testing.
 	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.cancel","response_id":"active"}`)))
 	body, err := common.Marshal(readResponsesWSTestEvent(t, fixture.client))
 	require.NoError(t, err)
-	assert.Equal(t, "BL-1301", gjson.GetBytes(body, "error.banlv_code").String())
+	assert.Equal(t, "server_error", gjson.GetBytes(body, "error.code").String())
 	assert.Equal(t, "error", gjson.GetBytes(body, "type").String())
 	_, _, err = fixture.client.ReadMessage()
 	// A dropped socket would read as a synthetic 1006; 1011 is the gateway's frame.
@@ -1277,7 +1288,7 @@ func TestResponsesWebSocketRejectsSecondControlWhileOnePending(t *testing.T) {
 	assert.Equal(t, float64(http.StatusBadRequest), rejected["status"])
 	assert.Equal(t, "second-cancel", rejected["event_id"])
 	rejectedError, _ := rejected["error"].(map[string]any)
-	assert.Equal(t, "BL-1403", rejectedError["banlv_code"])
+	assert.Equal(t, "这个模型不支持这次请求", rejectedError["message"])
 	release <- struct{}{}
 	assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
 	fixture.closeAndWait(t)
@@ -1389,7 +1400,7 @@ func TestResponsesWebSocketForwardsErrorForOtherResponseWithoutEndingRequest(t *
 	assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
 	stray, err := common.Marshal(readResponsesWSTestEvent(t, fixture.client))
 	require.NoError(t, err)
-	assert.Equal(t, "BL-1301", gjson.GetBytes(stray, "error.banlv_code").String())
+	assert.Equal(t, "server_error", gjson.GetBytes(stray, "error.code").String())
 	assert.Equal(t, "other", gjson.GetBytes(stray, "response_id").String())
 	assert.Equal(t, "response.completed", readResponsesWSTestEvent(t, fixture.client)["type"])
 	fixture.closeAndWait(t)
@@ -1447,4 +1458,9 @@ func TestResponsesWebSocketPreRoutingRejectionsFollowHealthClassification(t *tes
 			assert.Zero(t, successes)
 		})
 	}
+}
+
+// directFaultCode is the error code a direct client sees for a fault code.
+var directFaultCode = map[string]string{
+	"BL-1301": "server_error", "BL-1401": "context_length_exceeded", "BL-1402": "content_policy_violation", "BL-1403": "",
 }

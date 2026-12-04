@@ -352,7 +352,7 @@ func TestPrepareTaskPluginEndpointRejectsUnknownOriginTask(t *testing.T) {
 	router.ServeHTTP(recorder, request)
 	assert.False(t, reached)
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-	assert.Contains(t, recorder.Body.String(), `"banlv_code":"BL-1403"`)
+	assert.Contains(t, recorder.Body.String(), "这个模型不支持这次请求")
 	assert.NotContains(t, recorder.Body.String(), "origin_task_not_found")
 }
 
@@ -447,6 +447,6 @@ func TestDistributePinViolatingIdentityFilterErrors(t *testing.T) {
 	Distribute()(c)
 	assert.True(t, c.IsAborted())
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-	assert.Contains(t, recorder.Body.String(), `"banlv_code":"BL-1403"`)
+	assert.Contains(t, recorder.Body.String(), "这个模型不支持这次请求")
 	assert.NotContains(t, recorder.Body.String(), string(dto.FilterTaskPluginIdentity))
 }

@@ -105,6 +105,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			if message == "" {
 				message = ojson.GetBytes([]byte(data), "message").String()
 			}
+			service.RecordStreamErrorLog(c, info, common.UpstreamErrorFields{Type: kind, Code: code, Message: message})
 			fault := common.BanlvFaultOf(http.StatusBadGateway, code, kind, message, true)
 			if !common.IsBanlvClient(c) {
 				fault = fault.ForDirectClient(false, true, common.UpstreamErrorFields{Type: kind, Code: code, Message: message})

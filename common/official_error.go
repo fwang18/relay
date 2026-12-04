@@ -49,6 +49,9 @@ var NonOfficialMarkers = []string{
 	"new-api", "new_api", "newapi", "one-api", "one_api", "oneapi", "channel", "group", "token quota", "quota",
 	"balance", "credit", "retry later", "try again later", "provider", "upstream", "layso", "contact", "support@", "customer support",
 	"saturated", "distributor", "cch_", "relay", "proxy",
+	// Official wording, but on this site it means the conversation moved to
+	// another account mid-way; it is not the user's error (12-04).
+	"invalid `signature` in `thinking` block",
 }
 
 var nonASCII = regexp.MustCompile(`[^\x00-\x7f]`)
@@ -103,10 +106,11 @@ type siteErrorText struct {
 }
 
 // siteErrorTexts are the account and request errors in the site's own words.
+// A zero status keeps the status of the original error.
 var siteErrorTexts = map[string]siteErrorText{
-	"BL-1001": {http.StatusForbidden, "billing_error", "insufficient_quota", "insufficient_quota", "余额不足，请充值后再试"},
-	"BL-1003": {http.StatusForbidden, "billing_error", "insufficient_quota", "insufficient_quota", "余额不足，请充值后再试"},
-	"BL-1002": {http.StatusForbidden, "billing_error", "insufficient_quota", "insufficient_quota", "密钥已达花费上限，请到控制台调高"},
+	"BL-1001": {0, "billing_error", "insufficient_quota", "insufficient_quota", "余额不足，请充值后再试"},
+	"BL-1003": {0, "billing_error", "insufficient_quota", "insufficient_quota", "余额不足，请充值后再试"},
+	"BL-1002": {0, "billing_error", "insufficient_quota", "insufficient_quota", "密钥已达花费上限，请到控制台调高"},
 	"BL-1101": {http.StatusUnauthorized, "authentication_error", "invalid_request_error", "invalid_api_key", "没有提供密钥，请检查配置"},
 	"BL-1102": {http.StatusUnauthorized, "authentication_error", "invalid_request_error", "invalid_api_key", "密钥无效，请到控制台复制正确的密钥"},
 	"BL-1103": {http.StatusForbidden, "permission_error", "invalid_request_error", "account_deactivated", "账户暂时不可用，请联系客服"},
@@ -122,6 +126,7 @@ var siteErrorTexts = map[string]siteErrorText{
 
 const (
 	officialOpenAIServerError = "The server had an error while processing your request. Sorry about that!"
+	officialOpenAIOverloaded  = "Model temporarily overloaded. Please try again later."
 	officialContextExceeded   = "Your input exceeds the context window of this model. Please adjust your input and try again."
 )
 
@@ -158,6 +163,13 @@ func (f BanlvFault) ForDirectClient(claude bool, upstream bool, raw UpstreamErro
 	if text, ok := siteErrorTexts[f.Code]; ok {
 		f.Style = ErrorStyleSiteText
 		f.Status = text.Status
+		if f.Status == 0 {
+			// Spending errors keep the status clients already handle.
+			f.Status = http.StatusForbidden
+			if raw.Status >= 400 {
+				f.Status = raw.Status
+			}
+		}
 		f.ClaudeType = text.ClaudeType
 		f.OpenAIType = text.OpenAIType
 		f.OpenAICode = text.OpenAICode
@@ -189,13 +201,21 @@ func (f BanlvFault) ForDirectClient(claude bool, upstream bool, raw UpstreamErro
 		}
 		f.Retry = false
 		return f
-	case "BL-1305", "BL-1202":
+	}
+	// Busy or unavailable capacity reads as the vendor's overload error.
+	if f.Code == "BL-1305" || f.Code == "BL-1202" || raw.Status == http.StatusServiceUnavailable ||
+		raw.Status == http.StatusTooManyRequests || raw.Status == 529 {
 		if claude {
 			f.Status = 529
 			f.ClaudeType = "overloaded_error"
 			f.Message = "Overloaded"
 			return f
 		}
+		f.Status = http.StatusServiceUnavailable
+		f.OpenAIType = "service_unavailable_error"
+		f.OpenAICode = "server_is_overloaded"
+		f.Message = officialOpenAIOverloaded
+		return f
 	}
 	f.Status = http.StatusInternalServerError
 	f.ClaudeType = "api_error"

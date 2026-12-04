@@ -114,7 +114,8 @@ func TestResponsesWebSocketRunsRequestPlugins(t *testing.T) {
 	rejected := readResponsesWSTestEvent(t, client)
 	assert.Equal(t, "error", rejected["type"])
 	assert.Equal(t, float64(http.StatusBadRequest), rejected["status"])
-	assert.Equal(t, "BL-1402", rejected["error"].(map[string]any)["banlv_code"])
+	assert.Equal(t, "content_policy_violation", rejected["error"].(map[string]any)["code"])
+	assert.NotContains(t, rejected["error"], "banlv_code")
 	assert.Empty(t, received)
 
 	// The ingress patch reaches the upstream and the reply is masked.
@@ -146,7 +147,8 @@ func TestResponsesWebSocketRunsRequestPlugins(t *testing.T) {
 	assert.Equal(t, "error", stopped["type"])
 	assert.Equal(t, float64(http.StatusBadRequest), stopped["status"])
 	assert.Equal(t, "resp_2", stopped["response_id"])
-	assert.Equal(t, "BL-1402", stopped["error"].(map[string]any)["banlv_code"])
+	assert.Equal(t, "content_policy_violation", stopped["error"].(map[string]any)["code"])
+	assert.NotContains(t, stopped["error"], "banlv_code")
 
 	// The connection still serves the next create.
 	create("hello")

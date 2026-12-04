@@ -625,9 +625,9 @@ func TestOpenaiImageStreamHandlerRecordsUpstreamErrorEvent(t *testing.T) {
 	require.True(t, info.StreamStatus.HasErrors())
 	require.Equal(t, 1, info.StreamStatus.TotalErrorCount())
 	require.Contains(t, info.StreamStatus.Errors[0].Message, "INTERNAL_ERROR")
-	// The scanner retains the event type but projects the provider diagnostic
-	// into a public fault code.
+	// The scanner retains the event type but replaces the provider diagnostic
+	// with a vendor-style server error for a direct client.
 	require.Contains(t, recorder.Body.String(), `event: upstream_error`)
-	require.Contains(t, recorder.Body.String(), `[BL-1999]`)
+	require.Contains(t, recorder.Body.String(), `"code":"server_error"`)
 	require.NotContains(t, recorder.Body.String(), `stream ID 77`)
 }

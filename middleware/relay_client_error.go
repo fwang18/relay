@@ -46,8 +46,8 @@ func (w *relayClientErrorWriter) Write(data []byte) (int, error) {
 		w.Header().Del(common.UpstreamRequestIdKey)
 		w.Header().Del("X-Request-ID")
 		w.Header().Del("Request-ID")
-		common.ApplyClientRequestIDHeaders(w.context)
 	}
+	common.ApplyClientRequestIDHeaders(w.context)
 	if w.Header().Get("Content-Length") != "" {
 		w.Header().Set("Content-Length", strconv.Itoa(len(safe)))
 	}

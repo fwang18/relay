@@ -21,9 +21,13 @@ func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code
 	userId := c.GetInt("id")
 	fault := common.BanlvFaultOf(statusCode, codeStr, "new_api_error", message, false)
 	claudePath := strings.HasPrefix(c.Request.URL.Path, "/v1/messages")
+	_, preparedPluginRoute := c.Get(pluginruntime.ContextKeyRouteRequest)
+	_, taskPluginRoute := c.Get(pluginruntime.ContextKeyPinnedRoute)
 	if strings.HasPrefix(c.GetString("token_name"), "办侣-") || c.GetHeader("X-Banlv-Run-Id") != "" {
 		statusCode = fault.Status
-	} else {
+	} else if !preparedPluginRoute && !taskPluginRoute {
+		// Task plugin routes keep their fault-code text; direct model
+		// clients get the vendor-style view.
 		fault = fault.ForDirectClient(claudePath, false, common.UpstreamErrorFields{Status: statusCode})
 		statusCode = fault.Status
 		c.Set(common.RelayErrorProjectedKey, true)
@@ -34,7 +38,6 @@ func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code
 		c.Header("Retry-After", "1")
 	}
 	requestID := c.GetString(common.RequestIdKey)
-	_, preparedPluginRoute := c.Get(pluginruntime.ContextKeyRouteRequest)
 	if !preparedPluginRoute || !RespondTaskPluginError(c, &dto.TaskError{
 		Code:       fault.Code,
 		Message:    fault.PublicMessage(requestID, false),

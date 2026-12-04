@@ -168,3 +168,24 @@ func MaskRelayErrorJSONFor(body []byte, status int, requestID string, upstream b
 	}
 	return updated
 }
+
+// RelayErrorFieldsOfJSON reads the error fields of an OpenAI, Claude or
+// Responses error envelope.
+func RelayErrorFieldsOfJSON(body []byte) (UpstreamErrorFields, bool) {
+	for _, prefix := range []string{"error.", "response.error.", ""} {
+		message := gjson.GetBytes(body, prefix+"message")
+		if !message.Exists() {
+			continue
+		}
+		return UpstreamErrorFields{
+			Status:  int(gjson.GetBytes(body, "status").Int()),
+			Type:    gjson.GetBytes(body, prefix+"type").String(),
+			Code:    gjson.GetBytes(body, prefix+"code").String(),
+			Message: message.String(),
+		}, true
+	}
+	if text := gjson.GetBytes(body, "error"); text.Type == gjson.String {
+		return UpstreamErrorFields{Message: text.String()}, true
+	}
+	return UpstreamErrorFields{}, false
+}
