@@ -537,7 +537,8 @@ export function egress(ctx, req) {
 	recorder, billing, taskErr := submit(`[{"id":"door","name":"Door","plugin":"rp-task","enabled":true,"global":true,"config":{"reject":true}}]`, "task_rp_rejected")
 	require.NotNil(t, taskErr)
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-	assert.JSONEq(t, `{"code":"request_rejected","message":"No task (code: blocked.task)","data":null}`, recorder.Body.String())
+	// A direct client sees the site's wording, as on the other relay routes.
+	assert.JSONEq(t, `{"code":"content_policy_violation","message":"内容没通过安全检查，请修改后再发","data":null}`, recorder.Body.String())
 	assert.NotContains(t, billing.events, "reserve")
 	assert.Empty(t, sent)
 	assert.Equal(t, 1_000_000, quota())
