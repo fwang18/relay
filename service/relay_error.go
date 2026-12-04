@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -163,4 +164,25 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	}
 	useTimeSeconds := int(time.Since(startTime).Seconds())
 	model.RecordErrorLog(c, userId, channelId, modelName, tokenName, relayErrorLogMessage(c, channelId, err), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
+}
+
+// UpstreamErrorFieldsOf returns the vendor error fields an attempt received,
+// before any gateway wording is added to the message.
+func UpstreamErrorFieldsOf(err *types.NewAPIError) common.UpstreamErrorFields {
+	if err == nil {
+		return common.UpstreamErrorFields{}
+	}
+	fields := common.UpstreamErrorFields{Status: err.StatusCode, Message: err.Error()}
+	switch relayErr := err.RelayError.(type) {
+	case types.OpenAIError:
+		fields.Type = relayErr.Type
+		fields.Message = relayErr.Message
+		if relayErr.Code != nil {
+			fields.Code = fmt.Sprint(relayErr.Code)
+		}
+	case types.ClaudeError:
+		fields.Type = relayErr.Type
+		fields.Message = relayErr.Message
+	}
+	return fields
 }

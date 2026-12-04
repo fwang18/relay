@@ -24,7 +24,7 @@ func (w *relayClientErrorWriter) Unwrap() http.ResponseWriter {
 }
 
 func (w *relayClientErrorWriter) Write(data []byte) (int, error) {
-	if w.Written() || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") ||
+	if w.Written() || w.context.GetBool(common.RelayErrorProjectedKey) || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") ||
 		!bytes.Contains(data, []byte(`"error"`)) {
 		return w.ResponseWriter.Write(data)
 	}
@@ -38,7 +38,7 @@ func (w *relayClientErrorWriter) Write(data []byte) (int, error) {
 			upstream = true
 		}
 	}
-	safe := common.MaskRelayErrorJSON(data, w.Status(), w.context.GetString(common.RequestIdKey), upstream)
+	safe := common.MaskRelayErrorJSONFor(data, w.Status(), w.context.GetString(common.RequestIdKey), upstream, !common.IsBanlvClient(w.context))
 	if bytes.Equal(safe, data) {
 		return w.ResponseWriter.Write(data)
 	}
@@ -46,6 +46,7 @@ func (w *relayClientErrorWriter) Write(data []byte) (int, error) {
 		w.Header().Del(common.UpstreamRequestIdKey)
 		w.Header().Del("X-Request-ID")
 		w.Header().Del("Request-ID")
+		common.ApplyClientRequestIDHeaders(w.context)
 	}
 	if w.Header().Get("Content-Length") != "" {
 		w.Header().Set("Content-Length", strconv.Itoa(len(safe)))

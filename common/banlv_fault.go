@@ -15,6 +15,14 @@ type BanlvFault struct {
 	Retry      bool
 	ClaudeType string
 	OpenAICode string
+	// OpenAIType and Style are set only on the view for a direct client; see
+	// ForDirectClient. An empty Style is the Banlv fault-code contract.
+	OpenAIType string
+	Style      string
+}
+
+func (f BanlvFault) direct() bool {
+	return f.Style != "" && f.Style != ErrorStyleBanlv
 }
 
 var banlvFaults = map[string]BanlvFault{
@@ -208,6 +216,9 @@ func BanlvFaultOf(status int, code, kind, message string, upstream bool) BanlvFa
 }
 
 func (f BanlvFault) PublicMessage(requestID string, claude bool) string {
+	if f.direct() {
+		return f.Message
+	}
 	message := fmt.Sprintf("[%s] %s", f.Code, f.Message)
 	if claude && f.Code == "BL-1401" {
 		message += " (prompt is too long)"
@@ -216,11 +227,21 @@ func (f BanlvFault) PublicMessage(requestID string, claude bool) string {
 }
 
 func (f BanlvFault) OpenAIError(requestID string) map[string]any {
+	if f.direct() {
+		var code any
+		if f.OpenAICode != "" {
+			code = f.OpenAICode
+		}
+		return map[string]any{"message": f.Message, "type": f.OpenAIType, "param": nil, "code": code}
+	}
 	return map[string]any{"message": f.PublicMessage(requestID, false), "type": "banlv_error", "code": f.OpenAICode,
 		"param": nil, "banlv_code": f.Code, "request_id": requestID}
 }
 
 func (f BanlvFault) ClaudeError(requestID string) map[string]any {
+	if f.direct() {
+		return map[string]any{"type": f.ClaudeType, "message": f.Message}
+	}
 	return map[string]any{"type": f.ClaudeType, "message": f.PublicMessage(requestID, true),
 		"banlv_code": f.Code, "request_id": requestID}
 }

@@ -20,8 +20,14 @@ func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code
 	}
 	userId := c.GetInt("id")
 	fault := common.BanlvFaultOf(statusCode, codeStr, "new_api_error", message, false)
+	claudePath := strings.HasPrefix(c.Request.URL.Path, "/v1/messages")
 	if strings.HasPrefix(c.GetString("token_name"), "办侣-") || c.GetHeader("X-Banlv-Run-Id") != "" {
 		statusCode = fault.Status
+	} else {
+		fault = fault.ForDirectClient(claudePath, false, common.UpstreamErrorFields{Status: statusCode})
+		statusCode = fault.Status
+		c.Set(common.RelayErrorProjectedKey, true)
+		common.ApplyClientRequestIDHeaders(c)
 	}
 	c.Header("x-should-retry", fmt.Sprint(fault.Retry))
 	if fault.Code == "BL-1105" && c.Writer.Header().Get("Retry-After") == "" {
@@ -34,8 +40,8 @@ func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code
 		Message:    fault.PublicMessage(requestID, false),
 		StatusCode: statusCode,
 	}) {
-		if strings.HasPrefix(c.Request.URL.Path, "/v1/messages") {
-			c.JSON(statusCode, gin.H{"type": "error", "error": fault.ClaudeError(requestID), "request_id": requestID})
+		if claudePath {
+			c.JSON(statusCode, gin.H{"type": "error", "error": fault.ClaudeError(requestID), "request_id": fault.EnvelopeRequestID(requestID)})
 		} else {
 			c.JSON(statusCode, gin.H{"error": fault.OpenAIError(requestID)})
 		}

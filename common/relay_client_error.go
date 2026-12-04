@@ -12,6 +12,10 @@ import (
 
 const RelayErrorTypeKey = "relay_error_type"
 
+// RelayErrorProjectedKey marks a request whose final error body was already
+// written in its public form, so the boundary writers leave it unchanged.
+const RelayErrorProjectedKey = "relay_error_projected"
+
 const relayBusyMessage = "模型服务暂时繁忙，请稍后重试。"
 
 // RelayClientErrorMessage maps relay diagnostics to public text. Upstream
@@ -67,6 +71,12 @@ func RelayClientErrorMessage(status int, code types.ErrorCode, message string, u
 // envelopes, including flat Responses events and errors nested in a response.
 // It edits only error fields and retains protocol fields and numeric codes.
 func MaskRelayErrorJSON(body []byte, status int, requestID string, upstream bool) []byte {
+	return MaskRelayErrorJSONFor(body, status, requestID, upstream, false)
+}
+
+// MaskRelayErrorJSONFor is MaskRelayErrorJSON for a Banlv or a direct client;
+// a direct client gets the vendor-style view of ForDirectClient.
+func MaskRelayErrorJSONFor(body []byte, status int, requestID string, upstream bool, direct bool) []byte {
 	if !bytes.Contains(body, []byte(`"error"`)) || !gjson.ValidBytes(body) {
 		return body
 	}
@@ -87,18 +97,22 @@ func MaskRelayErrorJSON(body []byte, status int, requestID string, upstream bool
 	if status < 400 {
 		status = int(gjson.GetBytes(body, "status").Int())
 	}
-	code := gjson.GetBytes(body, prefix+"code").String()
+	rawCode := gjson.GetBytes(body, prefix+"code").String()
+	kind := gjson.GetBytes(body, prefix+"type").String()
+	code := rawCode
 	if code == "" {
-		code = gjson.GetBytes(body, prefix+"type").String()
+		code = kind
 	}
 	original := gjson.GetBytes(body, prefix+field).String()
-	fault := BanlvFaultOf(status, code, gjson.GetBytes(body, prefix+"type").String(), original, upstream)
+	fault := BanlvFaultOf(status, code, kind, original, upstream)
 	claude := gjson.GetBytes(body, "type").Str == "error" && prefix == "error." && !gjson.GetBytes(body, "error.code").Exists() && !gjson.GetBytes(body, "status").Exists()
+	if direct {
+		fault = fault.ForDirectClient(claude, upstream, UpstreamErrorFields{Status: status, Type: kind, Code: rawCode, Message: original})
+	}
 	if prefix == "response.error." {
 		payload := map[string]any{"type": "response.failed", "response": map[string]any{
 			"id": gjson.GetBytes(body, "response.id").String(), "object": "response", "status": "failed",
-			"error": map[string]any{"code": fault.OpenAICode, "message": fault.PublicMessage(requestID, false),
-				"banlv_code": fault.Code, "request_id": requestID},
+			"error": fault.ResponseError(requestID),
 		}}
 		if eventID := gjson.GetBytes(body, "event_id").String(); eventID != "" {
 			payload["event_id"] = eventID
@@ -114,7 +128,7 @@ func MaskRelayErrorJSON(body []byte, status int, requestID string, upstream bool
 		if claude {
 			payload["type"] = "error"
 			payload["error"] = fault.ClaudeError(requestID)
-			payload["request_id"] = requestID
+			payload["request_id"] = fault.EnvelopeRequestID(requestID)
 		} else if gjson.GetBytes(body, "type").Str == "error" {
 			payload["type"] = "error"
 			for _, key := range []string{"status", "event_id", "stream_id", "response_id"} {
@@ -139,7 +153,9 @@ func MaskRelayErrorJSON(body []byte, status int, requestID string, upstream bool
 		return body
 	}
 	updated, _ = sjson.SetBytes(updated, "code", fault.OpenAICode)
-	updated, _ = sjson.SetBytes(updated, "banlv_code", fault.Code)
+	if !direct {
+		updated, _ = sjson.SetBytes(updated, "banlv_code", fault.Code)
+	}
 	for _, field := range []string{prefix + "metadata", prefix + "request_id", prefix + "upstream_request_id", "request_id", "upstream_request_id", "response.request_id", "response.upstream_request_id"} {
 		if gjson.GetBytes(updated, field).Exists() {
 			if next, err := sjson.DeleteBytes(updated, field); err == nil {
@@ -147,6 +163,8 @@ func MaskRelayErrorJSON(body []byte, status int, requestID string, upstream bool
 			}
 		}
 	}
-	updated, _ = sjson.SetBytes(updated, "request_id", requestID)
+	if !direct {
+		updated, _ = sjson.SetBytes(updated, "request_id", requestID)
+	}
 	return updated
 }

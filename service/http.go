@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -29,17 +30,31 @@ func CloseResponseBodyGracefully(httpResponse *http.Response) {
 // ID). When the upstream header is X-Oneapi-Request-Id, the value is captured
 // into the Gin context for later logging.
 func ShouldCopyUpstreamHeader(c *gin.Context, k string, v []string) bool {
-	if strings.EqualFold(k, "Content-Length") {
-		return false
-	}
 	if strings.EqualFold(k, common.RequestIdKey) {
 		if c != nil && len(v) > 0 {
 			c.Set(common.UpstreamRequestIdKey, v[0])
 		}
 		return false
 	}
-	return true
+	name := strings.ToLower(k)
+	if slices.Contains(copiedUpstreamHeaders, name) {
+		return true
+	}
+	for _, prefix := range copiedUpstreamHeaderPrefixes {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
 }
+
+// Only headers a model vendor itself sends are copied from an upstream
+// response; anything else (CDN, proxy, cookies, another gateway's names)
+// would show the client what sits behind this site.
+var copiedUpstreamHeaders = []string{"content-type", "content-encoding", "content-disposition", "retry-after",
+	"openai-processing-ms", "openai-version", "x-reasoning-included"}
+
+var copiedUpstreamHeaderPrefixes = []string{"anthropic-ratelimit-", "x-ratelimit-", "x-codex-"}
 
 func IOCopyBytesGracefully(c *gin.Context, src *http.Response, data []byte) {
 	if c.Writer == nil {

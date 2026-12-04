@@ -106,16 +106,19 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 				message = ojson.GetBytes([]byte(data), "message").String()
 			}
 			fault := common.BanlvFaultOf(http.StatusBadGateway, code, kind, message, true)
+			if !common.IsBanlvClient(c) {
+				fault = fault.ForDirectClient(false, true, common.UpstreamErrorFields{Type: kind, Code: code, Message: message})
+			}
 			requestID := c.GetString(common.RequestIdKey)
 			payload, marshalErr := common.Marshal(map[string]any{"type": "response.failed", "response": map[string]any{
 				"id": helper.GetResponseID(c), "object": "response", "status": "failed",
-				"error": map[string]any{"code": fault.OpenAICode, "message": fault.PublicMessage(requestID, false),
-					"banlv_code": fault.Code, "request_id": requestID},
+				"error": fault.ResponseError(requestID),
 			}})
 			if marshalErr != nil {
 				sr.Error(marshalErr)
 				return
 			}
+			c.Set(common.RelayErrorProjectedKey, true)
 			if writeErr := helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: "response.failed"}, string(payload)); writeErr != nil {
 				sr.Stop(writeErr)
 				return

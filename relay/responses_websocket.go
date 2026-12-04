@@ -100,6 +100,7 @@ type responsesWSSession struct {
 	runner         ResponsesWSRequestRunner
 	request        *http.Request
 	requestID      string
+	direct         bool
 	nextEventIndex int
 	workers        sync.WaitGroup
 	closeOnce      sync.Once
@@ -130,7 +131,7 @@ type responsesWSSession struct {
 func ResponsesWebSocketHelper(c *gin.Context, client *websocket.Conn, runner ResponsesWSRequestRunner) *types.NewAPIError {
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	s := &responsesWSSession{ctx: ctx, cancel: cancel, client: client, runner: runner,
-		request: c.Request.Clone(ctx), requestID: c.GetString(common.RequestIdKey)}
+		request: c.Request.Clone(ctx), requestID: c.GetString(common.RequestIdKey), direct: !common.IsBanlvClient(c)}
 	if s.requestID == "" {
 		s.requestID = common.NewRequestId()
 	}
@@ -208,7 +209,7 @@ func (s *responsesWSSession) runRequest(state *responsesWSCallState, message []b
 		}
 		if outgoing != nil && outgoing.kind == websocket.TextMessage {
 			upstream := apiErr == nil || len(upstreamURLs) > 0
-			outgoing.body = common.MaskRelayErrorJSON(outgoing.body, 0, requestID, upstream)
+			outgoing.body = common.MaskRelayErrorJSONFor(outgoing.body, 0, requestID, upstream, s.direct)
 		}
 		s.clientWriteMu.Lock()
 		s.stateMu.Lock()
@@ -500,7 +501,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 							}
 							continue
 						}
-						if err := s.writeClient(incoming.kind, common.MaskRelayErrorJSON(incoming.body, 0, c.GetString(common.RequestIdKey), true)); err != nil {
+						if err := s.writeClient(incoming.kind, common.MaskRelayErrorJSONFor(incoming.body, 0, c.GetString(common.RequestIdKey), true, s.direct)); err != nil {
 							s.shutdown(websocket.CloseInternalServerErr, "")
 						}
 						// Only a control error in this stream resolves its pending control.
@@ -887,7 +888,7 @@ func (s *responsesWSSession) sendError(eventID, streamID string, apiErr *types.N
 	}
 	payload, err := buildResponsesWSErrorPayload(eventID, streamID, apiErr)
 	if err == nil {
-		_ = s.writeClient(websocket.TextMessage, common.MaskRelayErrorJSON(payload, apiErr.StatusCode, s.requestID, false))
+		_ = s.writeClient(websocket.TextMessage, common.MaskRelayErrorJSONFor(payload, apiErr.StatusCode, s.requestID, false, s.direct))
 	}
 }
 

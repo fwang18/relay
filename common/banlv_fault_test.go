@@ -2,6 +2,7 @@ package common
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -59,4 +60,128 @@ func TestMaskRelayErrorJSONDoesNotExposeProviderDetails(t *testing.T) {
 	}
 	assert.Contains(t, string(projected), `"banlv_code":"BL-1308"`)
 	assert.Contains(t, string(projected), "(request id: req-1)")
+}
+
+func TestDirectClientSeesOfficialOrSiteErrorsOnly(t *testing.T) {
+	leaks := []string{"BL-", "request id", "渠道", "分组", "上游", "号源", "线路", "中转", "layso", "new-api", "one-api", "channel", "group", "provider", "http"}
+	for _, tc := range []struct {
+		name                  string
+		claude, upstream      bool
+		status                int
+		kind, code, message   string
+		wantStyle, wantType   string
+		wantStatus            int
+		wantMessage, wantCode string
+	}{
+		// Official sentences pass through unchanged.
+		{"anthropic thinking signature", true, true, 400, "invalid_request_error", "", "messages.4.content.0: Invalid `signature` in `thinking` block",
+			ErrorStyleOfficialPassthrough, "invalid_request_error", 400, "messages.4.content.0: Invalid `signature` in `thinking` block", ""},
+		{"anthropic prompt too long", true, true, 400, "invalid_request_error", "", "prompt is too long: 210345 tokens > 200000 maximum",
+			ErrorStyleOfficialPassthrough, "invalid_request_error", 400, "prompt is too long: 210345 tokens > 200000 maximum", ""},
+		{"anthropic overloaded", true, true, 529, "overloaded_error", "", "Overloaded",
+			ErrorStyleOfficialPassthrough, "overloaded_error", 529, "Overloaded", ""},
+		{"openai context length", false, true, 400, "invalid_request_error", "context_length_exceeded", "Your input exceeds the context window of this model. Please adjust your input and try again.",
+			ErrorStyleOfficialPassthrough, "invalid_request_error", 400, "Your input exceeds the context window of this model. Please adjust your input and try again.", "context_length_exceeded"},
+		{"openai unsupported parameter", false, true, 400, "invalid_request_error", "unsupported_parameter", "Unsupported parameter: 'temperature' is not supported with this model.",
+			ErrorStyleOfficialPassthrough, "invalid_request_error", 400, "Unsupported parameter: 'temperature' is not supported with this model.", "unsupported_parameter"},
+		// Official wording on the wrong protocol or with the wrong type is not trusted.
+		{"openai sentence on claude client", true, true, 400, "invalid_request_error", "", "Unknown parameter: 'foo'.",
+			ErrorStyleSiteText, "invalid_request_error", 400, "这个模型不支持这次请求", ""},
+		{"official words wrong type", true, true, 500, "upstream_error", "", "Overloaded",
+			ErrorStyleOfficialMimic, "overloaded_error", 529, "Overloaded", ""},
+		// Other gateways' words become vendor-style provider errors.
+		{"layso", true, true, 502, "", "", "The request could not be completed through LAYSO. Please visit https://layso.ai or contact support@layso.ai. (request id: 2026)",
+			ErrorStyleOfficialMimic, "api_error", 500, "Internal server error", ""},
+		{"new-api no channel upstream", true, true, 500, "new_api_error", "", "分组 auto 下模型 claude-sonnet-5-5 的可用渠道不存在（retry） (request id: 2026)",
+			ErrorStyleOfficialMimic, "api_error", 500, "Internal server error", ""},
+		{"claude code only channel", true, true, 403, "", "", "this channel only serves official Claude Code CLI requests; your request was not recognized as Claude Code (request id: x)",
+			ErrorStyleOfficialMimic, "api_error", 500, "Internal server error", ""},
+		{"provider balance", true, true, 403, "", "insufficient_user_quota", "预扣费额度失败, 用户剩余额度: ¥0.01, 需要预扣费额度: ¥0.02 (request id: x)",
+			ErrorStyleOfficialMimic, "api_error", 500, "Internal server error", ""},
+		{"please retry later", false, true, 404, "", "model_temporarily_unavailable", "Please retry later.",
+			ErrorStyleOfficialMimic, "server_error", 500, officialOpenAIServerError, "server_error"},
+		{"saturated", true, true, 429, "", "", "All providers are saturated; retry shortly (request id: x)",
+			ErrorStyleOfficialMimic, "overloaded_error", 529, "Overloaded", ""},
+		{"load saturated chinese", false, true, 503, "", "", "当前分组上游负载已饱和，请稍后再试",
+			ErrorStyleOfficialMimic, "server_error", 500, officialOpenAIServerError, "server_error"},
+		{"model unavailable chinese", true, true, 503, "", "", "该模型暂不可用",
+			ErrorStyleOfficialMimic, "api_error", 500, "Internal server error", ""},
+		{"client anomaly", true, true, 400, "", "", "我们检测到您的客户端存在异常，请使用标准 Claude Code 客户端请求。",
+			ErrorStyleOfficialMimic, "api_error", 500, "Internal server error", ""},
+		{"standard client wording", true, true, 400, "invalid_request_error", "", "请使用标准 Claude Code 客户端",
+			ErrorStyleSiteText, "invalid_request_error", 400, "这个模型不支持这次请求", ""},
+		{"banned upstream account", true, true, 503, "", "", "用户已被封禁 ( ) (cch_session_id: 1) (request id: x)",
+			ErrorStyleOfficialMimic, "api_error", 500, "Internal server error", ""},
+		{"response time threshold", false, true, 408, "", "channel:response_time_exceeded", "response time 119.99s exceeds the threshold of 60.00s",
+			ErrorStyleOfficialMimic, "server_error", 500, officialOpenAIServerError, "server_error"},
+		{"upstream moderation", true, true, 400, "", "", "request blocked by moderation policy (request id: x)",
+			ErrorStyleSiteText, "invalid_request_error", 400, "内容没通过安全审核，请换个说法或新开对话", ""},
+		{"gateway context length", false, true, 400, "", "", "prompt is too long (request id: x)",
+			ErrorStyleOfficialMimic, "invalid_request_error", 400, officialContextExceeded, "context_length_exceeded"},
+		{"gateway context length claude", true, true, 400, "", "", "超出最大长度",
+			ErrorStyleOfficialMimic, "invalid_request_error", 400, "prompt is too long", ""},
+		// Account and request errors are in the site's words.
+		{"local balance", true, false, 403, "new_api_error", "insufficient_user_quota", "Not enough quota to pre-consume for this request",
+			ErrorStyleSiteText, "billing_error", 403, "余额不足，请充值后再试", "insufficient_quota"},
+		{"key spend cap", false, false, 403, "new_api_error", "pre_consume_token_quota_failed", "token quota is not enough",
+			ErrorStyleSiteText, "insufficient_quota", 403, "密钥已达花费上限，请到控制台调高", "insufficient_quota"},
+		{"invalid key", false, false, 401, "new_api_error", "", "Invalid token",
+			ErrorStyleSiteText, "invalid_request_error", 401, "密钥无效，请到控制台复制正确的密钥", "invalid_api_key"},
+		{"no channel locally", true, false, 503, "new_api_error", "model_not_found", "No available channel for model x under group auto (distributor)",
+			ErrorStyleOfficialMimic, "overloaded_error", 529, "Overloaded", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := UpstreamErrorFields{Status: tc.status, Type: tc.kind, Code: tc.code, Message: tc.message}
+			code := tc.code
+			if code == "" {
+				code = tc.kind
+			}
+			fault := BanlvFaultOf(tc.status, code, tc.kind, tc.message, tc.upstream)
+			direct := fault.ForDirectClient(tc.claude, tc.upstream, raw)
+			assert.Equal(t, tc.wantStyle, direct.Style)
+			assert.Equal(t, tc.wantStatus, direct.Status)
+			assert.Equal(t, fault.Code, direct.Code, "the log keeps the fault code")
+			var body map[string]any
+			if tc.claude {
+				body = direct.ClaudeError("rid")
+				assert.Equal(t, tc.wantType, body["type"])
+				assert.Equal(t, "req_rid", direct.EnvelopeRequestID("rid"))
+			} else {
+				body = direct.OpenAIError("rid")
+				assert.Equal(t, tc.wantType, body["type"])
+				if tc.wantCode == "" {
+					assert.Nil(t, body["code"])
+				} else {
+					assert.Equal(t, tc.wantCode, body["code"])
+				}
+				assert.Contains(t, body, "param")
+			}
+			assert.Equal(t, tc.wantMessage, body["message"])
+			assert.NotContains(t, body, "banlv_code")
+			assert.NotContains(t, body, "request_id")
+			if direct.Style != ErrorStyleOfficialPassthrough {
+				for _, leak := range leaks {
+					assert.NotContains(t, strings.ToLower(body["message"].(string)), strings.ToLower(leak))
+				}
+			}
+		})
+	}
+}
+
+func TestMaskRelayErrorJSONForDirectClient(t *testing.T) {
+	claudeBody := []byte(`{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"},"request_id":"req_upstream"}`)
+	out := MaskRelayErrorJSONFor(claudeBody, 529, "rid", true, true)
+	assert.JSONEq(t, `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"},"request_id":"req_rid"}`, string(out))
+
+	leaky := []byte(`{"error":{"message":"当前分组上游负载已饱和 (request id: abc)","type":"new_api_error","code":"","request_id":"abc"}}`)
+	out = MaskRelayErrorJSONFor(leaky, 503, "rid", true, true)
+	assert.JSONEq(t, `{"error":{"message":"`+officialOpenAIServerError+`","type":"server_error","param":null,"code":"server_error"}}`, string(out))
+
+	failed := []byte(`{"type":"response.failed","response":{"id":"resp_1","error":{"code":"context_length_exceeded","message":"上游说太长了"}}}`)
+	out = MaskRelayErrorJSONFor(failed, 0, "rid", true, true)
+	assert.JSONEq(t, `{"type":"response.failed","response":{"id":"resp_1","object":"response","status":"failed","error":{"code":"context_length_exceeded","message":"`+officialContextExceeded+`"}}}`, string(out))
+
+	// Banlv clients keep the fault-code contract.
+	out = MaskRelayErrorJSONFor(leaky, 503, "rid", true, false)
+	assert.Contains(t, string(out), `"banlv_code":"BL-1301"`)
 }

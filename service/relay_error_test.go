@@ -344,3 +344,35 @@ func TestModerationBlockSwitchesChannelOnce(t *testing.T) {
 		assert.False(t, ShouldDisableChannel(blocked(http.StatusBadRequest, "request blocked by moderation policy: Permission denied")))
 	})
 }
+
+func TestUpstreamResponseCopiesOnlyVendorHeaders(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Set("token_name", "cc")
+	c.Set(common.RequestIdKey, "local1")
+	common.ApplyClientRequestIDHeaders(c)
+	upstream := &http.Response{StatusCode: http.StatusOK, Header: http.Header{
+		"Content-Type":                       {"application/json"},
+		"Anthropic-Ratelimit-Requests-Limit": {"50"},
+		"X-Codex-Turn-State":                 {"s"},
+		"X-Layso-Origin":                     {"physical-52"},
+		"X-New-Api-Version":                  {"v1.0.0-rc.52"},
+		"X-Request-Id":                       {"upstream-id"},
+		"Set-Cookie":                         {"sl-session=x"},
+		"Cf-Ray":                             {"a64a"},
+		"Access-Control-Expose-Headers":      {"Msh-Usage-Cache-Write-Tokens-5m"},
+		common.RequestIdKey:                  {"upstream-oneapi"},
+	}}
+	IOCopyBytesGracefully(c, upstream, []byte(`{}`))
+	header := recorder.Header()
+	require.Equal(t, "application/json", header.Get("Content-Type"))
+	require.Equal(t, "50", header.Get("Anthropic-Ratelimit-Requests-Limit"))
+	require.Equal(t, "s", header.Get("X-Codex-Turn-State"))
+	require.Equal(t, "req_local1", header.Get("X-Request-Id"))
+	require.Equal(t, "req_local1", header.Get("Request-Id"))
+	for _, name := range []string{"X-Layso-Origin", "X-New-Api-Version", "Set-Cookie", "Cf-Ray", "Access-Control-Expose-Headers", common.RequestIdKey} {
+		require.Empty(t, header.Get(name), name)
+	}
+	require.Equal(t, "upstream-oneapi", c.GetString(common.UpstreamRequestIdKey))
+}

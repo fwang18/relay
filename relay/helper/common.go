@@ -275,7 +275,10 @@ func maskStreamErrorString(c *gin.Context, data string) string {
 }
 
 func maskStreamError(c *gin.Context, data []byte) []byte {
-	return common.MaskRelayErrorJSON(data, 0, c.GetString(common.RequestIdKey), true)
+	if c.GetBool(common.RelayErrorProjectedKey) {
+		return data
+	}
+	return common.MaskRelayErrorJSONFor(data, 0, c.GetString(common.RequestIdKey), true, !common.IsBanlvClient(c))
 }
 
 func PingData(c *gin.Context) error {
