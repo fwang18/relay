@@ -54,9 +54,14 @@ func invalidRequestStatus(err error) int {
 }
 
 func abortWithMidjourneyMessage(c *gin.Context, statusCode int, code int, description string) {
+	fault := common.BanlvFaultOf(statusCode, "", "new_api_error", description, false)
+	message := fault.PublicMessage(c.GetString(common.RequestIdKey), false)
 	c.JSON(statusCode, gin.H{
-		"description": description,
-		"type":        "new_api_error",
+		"description": message,
+		"message":     message,
+		"banlv_code":  fault.Code,
+		"request_id":  c.GetString(common.RequestIdKey),
+		"type":        "banlv_error",
 		"code":        code,
 	})
 	c.Abort()

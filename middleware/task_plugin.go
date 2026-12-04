@@ -26,7 +26,6 @@ import (
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	taskjsplugin "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
-	"github.com/QuantumNous/new-api/relay/requestplugin"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -1641,13 +1640,12 @@ func RespondTaskPluginError(c *gin.Context, taskErr *dto.TaskError) bool {
 	if !exists || !ok || pinned.Plugin == nil {
 		return false
 	}
-	sanitized := sanitizedTaskPluginError(taskErr.StatusCode, taskErr.Message)
-	if requestplugin.Stopped(taskErr) {
-		// A request plugin's stop keeps its code and message, as on chat
-		// routes.
-		sanitized.Code, sanitized.Message, sanitized.Retryable = taskErr.Code, taskErr.Message, false
-	}
 	requestID := c.GetString(common.RequestIdKey)
+	fault := common.BanlvFaultOf(taskErr.StatusCode, taskErr.Code, "new_api_error", taskErr.Message, false)
+	sanitized := dto.TaskPluginError{
+		Code: fault.Code, Message: fault.PublicMessage(requestID, false),
+		HTTPStatus: taskErr.StatusCode, Retryable: fault.Retry,
+	}
 	hasRenderer, err := pinned.Plugin.Engine.HasCallablePath(c.Request.Context(), "native", "error")
 	requestValue, exists := c.Get(pluginruntime.ContextKeyRouteRequest)
 	requestContext, ok := requestValue.(pluginruntime.RouteRequestContext)
@@ -1687,13 +1685,9 @@ func RespondTaskPluginError(c *gin.Context, taskErr *dto.TaskError) bool {
 			sanitized.HTTPStatus,
 			sanitized.Code),
 	)
-	message := sanitized.Message
-	if requestID != "" {
-		message = common.MessageWithRequestId(sanitized.Message, requestID)
-	}
 	c.JSON(sanitized.HTTPStatus, &dto.TaskError{
 		Code:       sanitized.Code,
-		Message:    message,
+		Message:    sanitized.Message,
 		StatusCode: sanitized.HTTPStatus,
 	})
 	return true
@@ -1704,19 +1698,16 @@ func abortTaskPluginRouteError(c *gin.Context, status int) {
 }
 
 func abortTaskPluginRouteErrorDetail(c *gin.Context, status int, detail string) {
-	taskErr := sanitizedTaskPluginError(status, detail)
+	fault := common.BanlvFaultOf(status, "", "new_api_error", detail, false)
+	message := fault.PublicMessage(c.GetString(common.RequestIdKey), false)
 	c.Abort()
-	if RespondTaskPluginError(c, &dto.TaskError{Code: taskErr.Code, Message: detail, StatusCode: taskErr.HTTPStatus}) {
+	if RespondTaskPluginError(c, &dto.TaskError{Code: fault.Code, Message: message, StatusCode: status}) {
 		return
 	}
-	message := taskErr.Message
-	if requestID := c.GetString(common.RequestIdKey); requestID != "" {
-		message = common.MessageWithRequestId(taskErr.Message, requestID)
-	}
-	c.JSON(taskErr.HTTPStatus, &dto.TaskError{
-		Code:       taskErr.Code,
+	c.JSON(status, &dto.TaskError{
+		Code:       fault.Code,
 		Message:    message,
-		StatusCode: taskErr.HTTPStatus,
+		StatusCode: status,
 	})
 }
 

@@ -140,7 +140,6 @@ func MaskRelayErrorJSON(body []byte, status int, requestID string, upstream bool
 	}
 	updated, _ = sjson.SetBytes(updated, "code", fault.OpenAICode)
 	updated, _ = sjson.SetBytes(updated, "banlv_code", fault.Code)
-	updated, _ = sjson.SetBytes(updated, "request_id", requestID)
 	for _, field := range []string{prefix + "metadata", prefix + "request_id", prefix + "upstream_request_id", "request_id", "upstream_request_id", "response.request_id", "response.upstream_request_id"} {
 		if gjson.GetBytes(updated, field).Exists() {
 			if next, err := sjson.DeleteBytes(updated, field); err == nil {
@@ -148,5 +147,6 @@ func MaskRelayErrorJSON(body []byte, status int, requestID string, upstream bool
 			}
 		}
 	}
+	updated, _ = sjson.SetBytes(updated, "request_id", requestID)
 	return updated
 }

@@ -74,6 +74,12 @@ func BanlvFaultOf(status int, code, kind, message string, upstream bool) BanlvFa
 	code = strings.ToLower(code)
 	kind = strings.ToLower(kind)
 	text := strings.ToLower(message)
+	// Request-plugin stops are produced by this gateway even after an
+	// upstream connection exists. Their explicit code takes precedence over
+	// incidental provider wording in the surrounding frame.
+	if code == "request_rejected" || code == "response_rejected" {
+		return banlvFault("BL-1402")
+	}
 	has := func(words ...string) bool {
 		for _, word := range words {
 			if strings.Contains(code, word) || strings.Contains(kind, word) || strings.Contains(text, word) {
@@ -109,6 +115,12 @@ func BanlvFaultOf(status int, code, kind, message string, upstream bool) BanlvFa
 		default:
 			return banlvFault("BL-1999")
 		}
+	}
+	if status == http.StatusRequestEntityTooLarge || status == http.StatusUnsupportedMediaType {
+		return banlvFault("BL-1404")
+	}
+	if status == http.StatusNotFound {
+		return banlvFault("BL-1403")
 	}
 	switch {
 	case code == "insufficient_user_quota" || has("not enough quota to pre-consume", "insufficient user quota"):

@@ -93,6 +93,18 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			code := ojson.GetBytes([]byte(data), "error.code").String()
 			kind := ojson.GetBytes([]byte(data), "error.type").String()
 			message := ojson.GetBytes([]byte(data), "error.message").String()
+			// Responses SSE errors also use a flat envelope with code and
+			// message at the top level. Preserve that classification before
+			// replacing the upstream detail.
+			if code == "" {
+				code = ojson.GetBytes([]byte(data), "code").String()
+			}
+			if kind == "" {
+				kind = ojson.GetBytes([]byte(data), "type").String()
+			}
+			if message == "" {
+				message = ojson.GetBytes([]byte(data), "message").String()
+			}
 			fault := common.BanlvFaultOf(http.StatusBadGateway, code, kind, message, true)
 			requestID := c.GetString(common.RequestIdKey)
 			payload, marshalErr := common.Marshal(map[string]any{"type": "response.failed", "response": map[string]any{

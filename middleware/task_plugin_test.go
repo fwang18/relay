@@ -258,7 +258,8 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	recorder = httptest.NewRecorder()
 	router.ServeHTTP(recorder, scoped)
 	assert.Equal(t, http.StatusUnsupportedMediaType, recorder.Code)
-	assert.Contains(t, recorder.Body.String(), "this route requires a JSON body")
+	assert.Contains(t, recorder.Body.String(), "[BL-1404]")
+	assert.NotContains(t, recorder.Body.String(), "this route requires a JSON body")
 }
 
 func TestPrepareTaskPluginRouteModelScope(t *testing.T) {
@@ -973,7 +974,20 @@ func TestRequestBodyFailuresReportTheirCause(t *testing.T) {
 			router.ServeHTTP(recorder, request)
 
 			assert.Equal(t, testCase.status, recorder.Code)
-			assert.Contains(t, recorder.Body.String(), `"message":"`+testCase.message)
+			if testCase.path != "/v1/tasks/generic-entry-test" {
+				wantCode := "BL-1403"
+				if testCase.status == http.StatusRequestEntityTooLarge {
+					wantCode = "BL-1404"
+				}
+				codeField := "banlv_code"
+				if testCase.path == "/vendor/jobs" {
+					codeField = "code"
+				}
+				assert.Contains(t, recorder.Body.String(), `"`+codeField+`":"`+wantCode+`"`)
+				assert.NotContains(t, recorder.Body.String(), testCase.message)
+			} else {
+				assert.Contains(t, recorder.Body.String(), `"message":"`+testCase.message)
+			}
 		})
 	}
 }
@@ -1083,7 +1097,8 @@ func TestPrepareTaskPluginEndpointRejectsModelDriftBeforeDistribution(t *testing
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
 	errObj, _ := payload["error"].(map[string]any)
 	require.NotNil(t, errObj)
-	assert.Contains(t, fmt.Sprint(errObj["message"]), `model "outside-model" is not served by this plugin`)
+	assert.Equal(t, "BL-1403", errObj["banlv_code"])
+	assert.NotContains(t, fmt.Sprint(errObj["message"]), `outside-model`)
 }
 
 func TestPrepareTaskPluginEndpointAcceptsRegisteredVideoMultipartBody(t *testing.T) {
@@ -1435,7 +1450,7 @@ export const native = {status: function(ctx, task) { return {id: task.task_id}; 
 		} else {
 			assert.JSONEq(t, firstBody, recorder.Body.String())
 		}
-		assert.Contains(t, recorder.Body.String(), `"code":"task_not_found"`)
+		assert.Contains(t, recorder.Body.String(), `"code":"BL-1403"`)
 		assert.NotContains(t, recorder.Body.String(), taskID)
 	}
 }
@@ -1475,8 +1490,8 @@ export const native = {error: function(ctx, error) {
 	assert.Equal(t, http.StatusBadGateway, recorder.Code)
 	assert.JSONEq(t, `{
 	  "path": "/vendor/failure",
-	  "code": "server_error",
-	  "message": "Task request failed",
+	  "code": "BL-1901",
+	  "message": "[BL-1901] 线路波动，请稍后重试。 (request id: )",
 	  "status": 502,
 	  "retryable": true,
 	  "keys": ["code", "httpStatus", "message", "requestId", "retryable"]
@@ -1509,7 +1524,7 @@ func TestTaskPluginErrorFallbackIsSanitized(t *testing.T) {
 			abortWithOpenAiMessage(c, http.StatusBadGateway, "https://user:password@upstream.invalid?token=secret")
 
 			assert.Equal(t, http.StatusBadGateway, recorder.Code)
-			assert.JSONEq(t, `{"code":"server_error","message":"Task request failed (request id: fallback-req)","data":null}`, recorder.Body.String())
+			assert.JSONEq(t, `{"code":"BL-1901","message":"[BL-1901] 线路波动，请稍后重试。 (request id: fallback-req)","data":null}`, recorder.Body.String())
 			assert.NotContains(t, recorder.Body.String(), "upstream.invalid")
 			assert.NotContains(t, recorder.Body.String(), "renderer secret")
 			assert.NotContains(t, recorder.Body.String(), "password")
@@ -1596,8 +1611,9 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
 	var body dto.TaskError
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &body))
-	assert.Equal(t, "invalid_request", body.Code)
-	assert.Equal(t, "model is required", body.Message)
+	assert.Equal(t, "BL-1403", body.Code)
+	assert.Contains(t, body.Message, "[BL-1403]")
+	assert.NotContains(t, body.Message, "model is required")
 }
 
 func TestPrepareTaskPluginRouteNativeErrorReceivesHookMessage(t *testing.T) {
@@ -1633,7 +1649,7 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	router.ServeHTTP(recorder, request)
 
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-	assert.JSONEq(t, `{"code":"invalid_request","message":"model is required","requestId":"native-error-req"}`, recorder.Body.String())
+	assert.JSONEq(t, `{"code":"BL-1403","message":"[BL-1403] 这个模型不支持这次请求。 (request id: native-error-req)","requestId":"native-error-req"}`, recorder.Body.String())
 }
 
 func TestPrepareTaskPluginRouteRejectsNonObjectResultWithFixedMessage(t *testing.T) {
@@ -1663,8 +1679,8 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
 	var body dto.TaskError
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &body))
-	assert.Equal(t, "invalid_request", body.Code)
-	assert.Equal(t, "plugin returned an invalid route result", body.Message)
+	assert.Equal(t, "BL-1403", body.Code)
+	assert.NotContains(t, body.Message, "plugin returned an invalid route result")
 }
 
 func TestPrepareTaskPluginRouteSurfacesRequestDecodeDetail(t *testing.T) {
@@ -1694,8 +1710,8 @@ export function parseTaskResult() { return {status: "SUCCESS"}; }
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
 	var body dto.TaskError
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &body))
-	assert.Equal(t, "invalid_request", body.Code)
-	assert.Contains(t, body.Message, "conflicting Content-Type")
+	assert.Equal(t, "BL-1403", body.Code)
+	assert.NotContains(t, body.Message, "conflicting Content-Type")
 }
 
 func TestSanitizedTaskPluginErrorIgnoresDetailOn5xx(t *testing.T) {
@@ -1726,8 +1742,8 @@ func TestTaskPluginErrorFallbackMessageIncludesRequestID(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
 	var body dto.TaskError
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &body))
-	assert.Equal(t, "invalid_request", body.Code)
-	assert.Equal(t, "model is required (request id: req-fallback-1)", body.Message)
+	assert.Equal(t, "BL-1403", body.Code)
+	assert.Equal(t, "[BL-1403] 这个模型不支持这次请求。 (request id: req-fallback-1)", body.Message)
 	assert.True(t, strings.HasSuffix(body.Message, "(request id: req-fallback-1)"))
 }
 
@@ -1754,7 +1770,8 @@ func TestPrepareTaskPluginEndpointSurfacesDecodeHookMessage(t *testing.T) {
 	router.ServeHTTP(recorder, request)
 
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-	assert.Contains(t, recorder.Body.String(), "model is required")
+	assert.Contains(t, recorder.Body.String(), `"banlv_code":"BL-1403"`)
+	assert.NotContains(t, recorder.Body.String(), "model is required")
 	assert.NotContains(t, recorder.Body.String(), "Invalid task protocol request")
 }
 
@@ -1829,7 +1846,8 @@ func TestPinTaskPluginEndpointRejectsUnsupportedRequestForms(t *testing.T) {
 			errObj, ok := payload["error"].(map[string]any)
 			require.True(t, ok)
 			message, _ := errObj["message"].(string)
-			assert.Contains(t, message, testCase.message)
+			assert.Contains(t, message, "[BL-1403]")
+			assert.NotContains(t, message, testCase.message)
 			assert.False(t, reachedPrepare)
 			assert.False(t, quotaConsumed)
 			var count int64
@@ -1861,7 +1879,8 @@ func TestPinTaskPluginEndpointMalformedStreamStillFailsInPrepare(t *testing.T) {
 	router.ServeHTTP(recorder, request)
 
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-	assert.Contains(t, recorder.Body.String(), "stream must be a boolean")
+	assert.Contains(t, recorder.Body.String(), `"banlv_code":"BL-1403"`)
+	assert.NotContains(t, recorder.Body.String(), "stream must be a boolean")
 	assert.False(t, reachedNext)
 }
 
@@ -2088,7 +2107,8 @@ func TestPrepareTaskPluginEndpointFiltersEachSharedCandidate(t *testing.T) {
 			router.ServeHTTP(recorder, request)
 			if tc.wantError != "" {
 				assert.Equal(t, http.StatusBadRequest, recorder.Code)
-				assert.Contains(t, recorder.Body.String(), tc.wantError)
+				assert.Contains(t, recorder.Body.String(), `"banlv_code":"BL-1403"`)
+				assert.NotContains(t, recorder.Body.String(), tc.wantError)
 				assert.Empty(t, gotKeys)
 			} else {
 				assert.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
@@ -2448,9 +2468,9 @@ func TestPrepareTaskPluginRouteDecodesEverySharedSubmitCandidate(t *testing.T) {
 		{name: "route models scope each candidate", path: "/probe/v1/jobs/video", body: `{"model":"alpha-only"}`, status: http.StatusAccepted,
 			want: `{"plugin":"share-alpha","candidates":["share-alpha"],"model":"alpha-only","request":{"by":"share-alpha","params":{"kind":"video"}}}`},
 		{name: "every candidate rejects", path: "/probe/v1/jobs/video", body: `{"model":"other-model"}`, status: http.StatusBadRequest,
-			want: `{"code":"invalid_request","message":"share-alpha: model \"other-model\" is not served by this plugin; share-beta: model \"other-model\" is not allowed on this route","data":null}`},
+			want: `{"code":"BL-1403","message":"[BL-1403] 这个模型不支持这次请求。 (request id: )","data":null}`},
 		{name: "the key address keeps one plugin", path: "/share-beta/probe/v1/jobs/video", body: `{"model":"probe-model","reject":"share-beta"}`, status: http.StatusBadRequest,
-			want: `{"code":"invalid_request","message":"share-beta rejects this job","data":null}`},
+			want: `{"code":"BL-1403","message":"[BL-1403] 这个模型不支持这次请求。 (request id: )","data":null}`},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			recorder := performSharedRouteRequest(router, http.MethodPost, testCase.path, testCase.body)
@@ -2503,13 +2523,13 @@ func TestPrepareTaskPluginRouteMatchesChannelAliases(t *testing.T) {
 		{name: "case variant on a shared path", path: "/probe/v1/shared", model: "Shared-Model", status: http.StatusAccepted,
 			want: result{Plugin: "alias-a", Candidates: []string{"alias-a", "alias-b"}, Model: "shared-model"}},
 		{name: "alias of a model outside the route models", path: "/probe/v1/scoped", model: "outside-alias", status: http.StatusBadRequest,
-			want: result{Message: `model "outside-alias" is not allowed on this route`}},
+			want: result{Message: `[BL-1403] 这个模型不支持这次请求。 (request id: )`}},
 		{name: "declared model outside the route models", path: "/probe/v1/scoped", model: "other-model", status: http.StatusBadRequest,
-			want: result{Message: `model "other-model" is not allowed on this route`}},
+			want: result{Message: `[BL-1403] 这个模型不支持这次请求。 (request id: )`}},
 		{name: "alias of another plugin's model", path: "/probe/v1/single", model: "shared-alias", status: http.StatusBadRequest,
-			want: result{Message: `model "shared-alias" is not served by this plugin`}},
+			want: result{Message: `[BL-1403] 这个模型不支持这次请求。 (request id: )`}},
 		{name: "case variant of another plugin's model", path: "/probe/v1/single", model: "Shared-Model", status: http.StatusBadRequest,
-			want: result{Message: `model "Shared-Model" is not served by this plugin`}},
+			want: result{Message: `[BL-1403] 这个模型不支持这次请求。 (request id: )`}},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			recorder := performSharedRouteRequest(router, http.MethodPost, testCase.path, fmt.Sprintf(`{"model":%q}`, testCase.model))
@@ -2578,7 +2598,8 @@ func TestPrepareTaskPluginRouteReadsQueryStringTaskID(t *testing.T) {
 	}
 	missing := performSharedRouteRequest(router, http.MethodGet, "/probe/v1/query/job", "")
 	assert.Equal(t, http.StatusBadRequest, missing.Code)
-	assert.Contains(t, missing.Body.String(), "task_id is required")
+	assert.Contains(t, missing.Body.String(), "[BL-1403]")
+	assert.NotContains(t, missing.Body.String(), "task_id is required")
 	unknown := performSharedRouteRequest(router, http.MethodGet, "/probe/v1/query/job?task_id=task_unknown", "")
 	assert.Equal(t, http.StatusNotFound, unknown.Code)
 }
@@ -2625,7 +2646,7 @@ export function buildContentRequest() { return {url: "https://example.com/video.
 	}
 	notReady := performSharedRouteRequest(router, http.MethodGet, "/probe/v1/files/task_running", "")
 	assert.Equal(t, http.StatusNotFound, notReady.Code)
-	assert.Contains(t, notReady.Body.String(), `"code":"task_not_found"`)
+	assert.Contains(t, notReady.Body.String(), `"code":"BL-1403"`)
 }
 
 // A native presenter answers with the vendor's own status by returning a reply

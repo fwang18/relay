@@ -23,6 +23,7 @@ func TestBanlvFaultOfSeparatesCustomerAndProviderErrors(t *testing.T) {
 		{"provider timeout", "", "openai_error", "deadline exceeded", "BL-1302", 504, true},
 		{"context too long", "context_length_exceeded", "openai_error", "", "BL-1401", 400, true},
 		{"first response", "first_response_timeout", "new_api_error", "", "BL-1303", 504, false},
+		{"plugin stop after upstream connection", "response_rejected", "billing_error", "billing provider unavailable", "BL-1402", 400, true},
 		{"unknown local", "", "new_api_error", "other", "BL-1999", 418, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -32,6 +33,15 @@ func TestBanlvFaultOfSeparatesCustomerAndProviderErrors(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, BanlvFaultOf(418, "", "new_api_error", "other", false).Status)
 		})
 	}
+}
+
+func TestMaskRelayFlatErrorKeepsLocalRequestID(t *testing.T) {
+	input := []byte(`{"type":"error","code":"context_length_exceeded","message":"provider private detail","request_id":"upstream-secret"}`)
+	projected := MaskRelayErrorJSON(input, http.StatusOK, "local-request", true)
+	assert.Contains(t, string(projected), `"banlv_code":"BL-1401"`)
+	assert.Contains(t, string(projected), `"request_id":"local-request"`)
+	assert.NotContains(t, string(projected), "upstream-secret")
+	assert.NotContains(t, string(projected), "provider private detail")
 }
 
 func TestMaskRelayErrorJSONDoesNotExposeProviderDetails(t *testing.T) {

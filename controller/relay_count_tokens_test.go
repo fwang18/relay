@@ -68,6 +68,7 @@ func TestCountClaudeTokensRejectsMissingMessages(t *testing.T) {
 	}
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 	assert.Equal(t, "error", response.Type)
-	assert.Equal(t, "invalid_request_error", response.Error.Type)
-	assert.Contains(t, response.Error.Message, "messages")
+	assert.Equal(t, "api_error", response.Error.Type)
+	assert.Contains(t, response.Error.Message, "[BL-1403]")
+	assert.NotContains(t, response.Error.Message, "messages")
 }
