@@ -102,6 +102,18 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 	return helper.ObjectData(c, lastStreamResponse)
 }
 
+// officialChatCompletionID turns a Responses-style id ("resp_…") that an
+// upstream relay leaks into a chat completion back into the vendor's chat
+// form ("chatcmpl-…"). The mapping is deterministic, so every chunk of one
+// stream keeps the same id. Other ids are left as the provider sent them.
+func officialChatCompletionID(id string) string {
+	rest, ok := strings.CutPrefix(id, "resp_")
+	if !ok || rest == "" {
+		return id
+	}
+	return "chatcmpl-" + rest
+}
+
 func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	if resp == nil || resp.Body == nil {
 		logger.LogError(c, common.LogText("invalid response or response body"))
@@ -131,6 +143,11 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			}
 		}
 		if len(data) > 0 {
+			if id := ojson.Get(data, "id").String(); officialChatCompletionID(id) != id {
+				if patched, err := ojson.Set(data, "id", officialChatCompletionID(id)); err == nil {
+					data = patched
+				}
+			}
 			if lastStreamData != "" {
 				secondLastStreamData = lastStreamData
 			}
@@ -282,6 +299,13 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 
 	if oaiError := simpleResponse.GetOpenAIError(); oaiError != nil && oaiError.Type != "" {
 		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
+	}
+
+	if id := officialChatCompletionID(simpleResponse.Id); id != simpleResponse.Id {
+		if patched, err := ojson.SetBytes(responseBody, "id", id); err == nil {
+			responseBody = patched
+			simpleResponse.Id = id
+		}
 	}
 
 	info.ObserveResponseModel(simpleResponse.Model)

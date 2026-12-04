@@ -333,3 +333,60 @@ func requireOrderedSubstrings(t *testing.T, s string, parts ...string) {
 		offset += idx + len(part)
 	}
 }
+
+// An upstream relay that converts to chat itself leaks its Responses id
+// ("resp_…"); a direct chat client must see the vendor's chat id form.
+func TestChatHandlersRestoreChatCompletionID(t *testing.T) {
+	oldMode := gin.Mode()
+	gin.SetMode(gin.TestMode)
+	t.Cleanup(func() { gin.SetMode(oldMode) })
+
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	cases := []struct {
+		name   string
+		stream bool
+		body   string
+		wantID string
+	}{
+		{
+			name:   "non-stream relay id",
+			body:   `{"id":"resp_abc","object":"chat.completion","created":1,"model":"gpt-test","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`,
+			wantID: "chatcmpl-abc",
+		},
+		{
+			name:   "non-stream official id kept",
+			body:   `{"id":"chatcmpl-xyz","object":"chat.completion","created":1,"model":"gpt-test","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`,
+			wantID: "chatcmpl-xyz",
+		},
+		{
+			name:   "stream relay id",
+			stream: true,
+			body: strings.Join([]string{
+				`data: {"id":"resp_abc","object":"chat.completion.chunk","created":1,"model":"gpt-test","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"}}]}`,
+				`data: {"id":"resp_abc","object":"chat.completion.chunk","created":1,"model":"gpt-test","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`,
+				`data: [DONE]`,
+				``,
+			}, "\n"),
+			wantID: "chatcmpl-abc",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, recorder, resp, info := newResponsesChatTestContext(t, tc.body, tc.stream)
+			var apiErr *types.NewAPIError
+			if tc.stream {
+				_, apiErr = OaiStreamHandler(c, info, resp)
+			} else {
+				_, apiErr = OpenaiHandler(c, info, resp)
+			}
+			require.Nil(t, apiErr)
+
+			got := recorder.Body.String()
+			assert.NotContains(t, got, "resp_")
+			assert.Contains(t, got, `"id":"`+tc.wantID+`"`)
+		})
+	}
+}
