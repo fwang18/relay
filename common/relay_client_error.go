@@ -70,6 +70,9 @@ func MaskRelayErrorJSON(body []byte, status int, requestID string, upstream bool
 	if !bytes.Contains(body, []byte(`"error"`)) || !gjson.ValidBytes(body) {
 		return body
 	}
+	if gjson.GetBytes(body, "error.banlv_code").Exists() || gjson.GetBytes(body, "response.error.banlv_code").Exists() {
+		return body
+	}
 	prefix, field := "", "message"
 	switch {
 	case gjson.GetBytes(body, "error").IsObject():
@@ -89,17 +92,55 @@ func MaskRelayErrorJSON(body []byte, status int, requestID string, upstream bool
 		code = gjson.GetBytes(body, prefix+"type").String()
 	}
 	original := gjson.GetBytes(body, prefix+field).String()
-	message := RelayClientErrorMessage(status, types.ErrorCode(code), original, upstream)
-	if !upstream && message == original {
+	fault := BanlvFaultOf(status, code, gjson.GetBytes(body, prefix+"type").String(), original, upstream)
+	claude := gjson.GetBytes(body, "type").Str == "error" && prefix == "error." && !gjson.GetBytes(body, "error.code").Exists() && !gjson.GetBytes(body, "status").Exists()
+	if prefix == "response.error." {
+		payload := map[string]any{"type": "response.failed", "response": map[string]any{
+			"id": gjson.GetBytes(body, "response.id").String(), "object": "response", "status": "failed",
+			"error": map[string]any{"code": fault.OpenAICode, "message": fault.PublicMessage(requestID, false),
+				"banlv_code": fault.Code, "request_id": requestID},
+		}}
+		if eventID := gjson.GetBytes(body, "event_id").String(); eventID != "" {
+			payload["event_id"] = eventID
+		}
+		updated, err := Marshal(payload)
+		if err == nil {
+			return updated
+		}
 		return body
 	}
-	if requestID != "" {
-		message = MessageWithRequestId(message, requestID)
+	if prefix == "error." {
+		payload := map[string]any{"error": fault.OpenAIError(requestID)}
+		if claude {
+			payload["type"] = "error"
+			payload["error"] = fault.ClaudeError(requestID)
+			payload["request_id"] = requestID
+		} else if gjson.GetBytes(body, "type").Str == "error" {
+			payload["type"] = "error"
+			for _, key := range []string{"status", "event_id", "stream_id", "response_id"} {
+				value := gjson.GetBytes(body, key)
+				if value.Exists() {
+					if key == "status" {
+						payload[key] = value.Int()
+					} else {
+						payload[key] = value.String()
+					}
+				}
+			}
+		}
+		updated, err := Marshal(payload)
+		if err == nil {
+			return updated
+		}
+		return body
 	}
-	updated, err := sjson.SetBytes(body, prefix+field, message)
+	updated, err := sjson.SetBytes(body, field, fault.PublicMessage(requestID, false))
 	if err != nil {
 		return body
 	}
+	updated, _ = sjson.SetBytes(updated, "code", fault.OpenAICode)
+	updated, _ = sjson.SetBytes(updated, "banlv_code", fault.Code)
+	updated, _ = sjson.SetBytes(updated, "request_id", requestID)
 	for _, field := range []string{prefix + "metadata", prefix + "request_id", prefix + "upstream_request_id", "request_id", "upstream_request_id", "response.request_id", "response.upstream_request_id"} {
 		if gjson.GetBytes(updated, field).Exists() {
 			if next, err := sjson.DeleteBytes(updated, field); err == nil {

@@ -12,7 +12,7 @@ import (
 )
 
 func TestRelayStreamErrorHidesUpstreamDetails(t *testing.T) {
-	for _, format := range []types.RelayFormat{types.RelayFormatOpenAI, types.RelayFormatClaude} {
+	for _, format := range []types.RelayFormat{types.RelayFormatOpenAI, types.RelayFormatClaude, types.RelayFormatOpenAIResponses} {
 		t.Run(string(format), func(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
@@ -25,15 +25,19 @@ func TestRelayStreamErrorHidesUpstreamDetails(t *testing.T) {
 				Message: private, Type: "server_error", Code: "server_error",
 				Metadata: []byte(`{"provider_name":"ExampleRelay"}`),
 			}, http.StatusBadGateway)
-			writeRelayStreamError(c, format, err)
+			fault := common.BanlvFaultOf(err.StatusCode, string(err.GetErrorCode()), string(err.GetErrorType()), err.Error(), true)
+			writeRelayStreamError(c, format, err, fault, "local-trace")
 			require.Equal(t, http.StatusOK, recorder.Code)
 			for _, value := range []string{"ExampleRelay", "example.invalid", "upstream-trace"} {
 				require.NotContains(t, recorder.Body.String(), value)
 			}
-			require.Contains(t, recorder.Body.String(), "模型服务暂时繁忙，请稍后重试。 (request id: local-trace)")
-			require.Contains(t, recorder.Body.String(), `"type":"server_error"`)
+			require.Contains(t, recorder.Body.String(), "[BL-1301] 线路波动，请稍后重试。 (request id: local-trace)")
 			if format == types.RelayFormatOpenAI {
-				require.Contains(t, recorder.Body.String(), `"code":"server_error"`)
+				require.Contains(t, recorder.Body.String(), `"code":"BL-1301"`)
+			} else if format == types.RelayFormatOpenAIResponses {
+				require.Contains(t, recorder.Body.String(), "event: response.failed")
+			} else {
+				require.Contains(t, recorder.Body.String(), `"type":"api_error"`)
 			}
 			require.Equal(t, http.StatusBadGateway, err.StatusCode)
 			require.Contains(t, err.Error(), private)

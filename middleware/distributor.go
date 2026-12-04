@@ -126,13 +126,18 @@ func Distribute() func(c *gin.Context) {
 				} else if selectErr.MessageID != "" {
 					message = i18n.T(c, selectErr.MessageID, selectErr.Params)
 				}
+				faultCode := selectErr.Code
+				if selectErr.Code == types.ErrorCodeModelNotFound && selectErr.NoAvailableChannel &&
+					!service.BanlvModelListed(usingGroup, modelRequest.Model) {
+					faultCode = types.ErrorCode("BL-1201")
+				}
 				// Run refunds judge by error logs, and a model whose channels
 				// are all down never reaches the relay that writes them.
 				if selectErr.Code == types.ErrorCodeModelNotFound && model.BanlvRunID(c) != "" {
 					common.SetContextKey(c, constant.ContextKeyOriginalModel, modelRequest.Model)
-					service.RecordRelayErrorLog(c, 0, types.NewErrorWithStatusCode(errors.New(message), selectErr.Code, selectErr.StatusCode), nil)
+					service.RecordRelayErrorLog(c, 0, types.NewErrorWithStatusCode(errors.New(message), faultCode, selectErr.StatusCode), nil)
 				}
-				abortWithOpenAiMessage(c, selectErr.StatusCode, message, selectErr.Code)
+				abortWithOpenAiMessage(c, selectErr.StatusCode, message, faultCode)
 				return
 			}
 		}

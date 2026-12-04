@@ -122,7 +122,7 @@ func evaluateBanlvRun(logs []model.Log, runID string, now int64, scanner bool, q
 		return model.RunRefund{}
 	}
 	reason := classifyBanlvFailure(last)
-	if isBanlvNoChannel(last) && banlvModelListed(last.Group, last.ModelName) {
+	if isBanlvNoChannel(last) && BanlvModelListed(last.Group, last.ModelName) {
 		reason = "no_available_channel"
 	}
 	if reason == "" {
@@ -166,11 +166,11 @@ func isBanlvNoChannel(log model.Log) bool {
 		gjson.Get(log.Other, "error_code").String() == string(types.ErrorCodeModelNotFound)
 }
 
-// banlvModelListed reports whether the site sells the model in the group. A
+// BanlvModelListed reports whether the site sells the model in the group. A
 // mistyped model or a group that never had it has no ability row, while one
 // whose channels are all disabled still does.
-func banlvModelListed(group, modelName string) bool {
-	if modelName == "" {
+func BanlvModelListed(group, modelName string) bool {
+	if modelName == "" || model.DB == nil {
 		return false
 	}
 	query := model.DB.Model(&model.Ability{}).Where("model = ?", modelName)

@@ -2357,7 +2357,8 @@ func TestRouteTaskPluginEndpointUsesSelectedChannel(t *testing.T) {
 							assert.Equal(t, status, recorder.Code, recorder.Body.String())
 							assert.Equal(t, status == http.StatusNoContent, reached)
 							if tc.decoderRejects && status == http.StatusBadRequest {
-								assert.Contains(t, recorder.Body.String(), "plugin rejected this request")
+								assert.Contains(t, recorder.Body.String(), "[BL-1403]")
+								assert.NotContains(t, recorder.Body.String(), "plugin rejected this request")
 							}
 						})
 					}

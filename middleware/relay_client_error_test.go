@@ -19,8 +19,8 @@ func TestRelayAbortKeepsStatusAndCodeWithChineseMessage(t *testing.T) {
 		code   types.ErrorCode
 		want   string
 	}{
-		{http.StatusServiceUnavailable, types.ErrorCodeModelNotFound, "该模型暂不可用，请稍后重试。"},
-		{http.StatusUnauthorized, "", "令牌无效，请检查后重试。"},
+		{http.StatusServiceUnavailable, types.ErrorCodeModelNotFound, "BL-1202"},
+		{http.StatusUnauthorized, "", "BL-1102"},
 	} {
 		recorder := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(recorder)
@@ -31,9 +31,10 @@ func TestRelayAbortKeepsStatusAndCodeWithChineseMessage(t *testing.T) {
 		var body struct{ Error types.OpenAIError }
 		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
 		require.Equal(t, tc.status, recorder.Code)
-		require.Equal(t, "new_api_error", body.Error.Type)
-		require.Equal(t, string(tc.code), body.Error.Code)
-		require.Equal(t, tc.want+" (request id: local-trace)", body.Error.Message)
+		require.Equal(t, "banlv_error", body.Error.Type)
+		require.Equal(t, tc.want, body.Error.Code)
+		require.Contains(t, body.Error.Message, "["+tc.want+"]")
+		require.Contains(t, body.Error.Message, "(request id: local-trace)")
 	}
 }
 
@@ -45,9 +46,9 @@ func TestRelayHTTPErrorPreservesProtocolAndDistinguishesQuota(t *testing.T) {
 		code   string
 		want   string
 	}{
-		{"upstream 502", http.StatusBadGateway, types.ErrorTypeOpenAIError, "unknown_error", "模型服务暂时繁忙，请稍后重试。"},
-		{"upstream quota", http.StatusForbidden, types.ErrorTypeOpenAIError, "insufficient_user_quota", "模型服务暂时繁忙，请稍后重试。"},
-		{"local quota", http.StatusForbidden, types.ErrorTypeNewAPIError, "insufficient_user_quota", "余额不足，请充值后重试。"},
+		{"upstream 502", http.StatusBadGateway, types.ErrorTypeOpenAIError, "unknown_error", "BL-1301"},
+		{"upstream quota", http.StatusForbidden, types.ErrorTypeOpenAIError, "insufficient_user_quota", "BL-1308"},
+		{"local quota", http.StatusForbidden, types.ErrorTypeNewAPIError, "insufficient_user_quota", "BL-1001"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
@@ -63,9 +64,10 @@ func TestRelayHTTPErrorPreservesProtocolAndDistinguishesQuota(t *testing.T) {
 			var result struct{ Error types.OpenAIError }
 			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &result))
 			require.Equal(t, tc.status, recorder.Code)
-			require.Equal(t, tc.code, result.Error.Code)
-			require.Equal(t, "upstream_error", result.Error.Type)
-			require.Equal(t, tc.want+" (request id: local-trace)", result.Error.Message)
+			require.Equal(t, tc.want, result.Error.Code)
+			require.Equal(t, "banlv_error", result.Error.Type)
+			require.Contains(t, result.Error.Message, "["+tc.want+"]")
+			require.Contains(t, result.Error.Message, "(request id: local-trace)")
 			require.Empty(t, result.Error.Metadata)
 			require.Equal(t, strconv.Itoa(recorder.Body.Len()), recorder.Header().Get("Content-Length"))
 		})

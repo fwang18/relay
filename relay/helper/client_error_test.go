@@ -13,15 +13,15 @@ import (
 
 func TestRawRelayErrorEventsHideUpstreamDetails(t *testing.T) {
 	for _, tc := range []struct {
-		name, payload string
-		write         func(*gin.Context, string) error
+		name, payload, want string
+		write               func(*gin.Context, string) error
 	}{
-		{"chat", `{"error":{"message":"example.invalid request id: private","type":"server_error","code":77},"request_id":"private"}`, StringData},
-		{"responses", `{"type":"response.failed","response":{"id":"resp_keep","error":{"message":"example.invalid","code":77}}}`,
+		{"chat", `{"error":{"message":"example.invalid request id: private","type":"server_error","code":77},"request_id":"private"}`, "BL-1999", StringData},
+		{"responses", `{"type":"response.failed","response":{"id":"resp_keep","error":{"message":"example.invalid","code":77}}}`, "BL-1999",
 			func(c *gin.Context, payload string) error {
 				return ResponseChunkData(c, dto.ResponsesStreamResponse{Type: "response.failed"}, payload)
 			}},
-		{"responses_flat", `{"type":"error","message":"example.invalid request id: private","code":77,"status":502}`, StringData},
+		{"responses_flat", `{"type":"error","message":"example.invalid request id: private","code":77,"status":502}`, "BL-1301", StringData},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
@@ -31,8 +31,8 @@ func TestRawRelayErrorEventsHideUpstreamDetails(t *testing.T) {
 			require.NoError(t, tc.write(c, tc.payload))
 			require.NotContains(t, recorder.Body.String(), "example.invalid")
 			require.NotContains(t, recorder.Body.String(), "private")
-			require.Contains(t, recorder.Body.String(), "模型服务暂时繁忙，请稍后重试。 (request id: local-trace)")
-			require.Contains(t, recorder.Body.String(), `"code":77`)
+			require.Contains(t, recorder.Body.String(), "["+tc.want+"] 线路波动，请稍后重试。 (request id: local-trace)")
+			require.Contains(t, recorder.Body.String(), `"code":"`+tc.want+`"`)
 			if tc.name == "responses" {
 				require.Contains(t, recorder.Body.String(), `"id":"resp_keep"`)
 			}

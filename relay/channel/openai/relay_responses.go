@@ -89,6 +89,28 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", streamResponse.Response.CreatedAt))
 		}
 		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
+		if streamResponse.Type == "error" {
+			code := ojson.GetBytes([]byte(data), "error.code").String()
+			kind := ojson.GetBytes([]byte(data), "error.type").String()
+			message := ojson.GetBytes([]byte(data), "error.message").String()
+			fault := common.BanlvFaultOf(http.StatusBadGateway, code, kind, message, true)
+			requestID := c.GetString(common.RequestIdKey)
+			payload, marshalErr := common.Marshal(map[string]any{"type": "response.failed", "response": map[string]any{
+				"id": helper.GetResponseID(c), "object": "response", "status": "failed",
+				"error": map[string]any{"code": fault.OpenAICode, "message": fault.PublicMessage(requestID, false),
+					"banlv_code": fault.Code, "request_id": requestID},
+			}})
+			if marshalErr != nil {
+				sr.Error(marshalErr)
+				return
+			}
+			if writeErr := helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: "response.failed"}, string(payload)); writeErr != nil {
+				sr.Stop(writeErr)
+				return
+			}
+			sr.Done()
+			return
+		}
 		if err := helper.ResponseChunkData(c, streamResponse, data); err != nil {
 			sr.Stop(err)
 			return

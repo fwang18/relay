@@ -102,13 +102,25 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 	defer func() {
 		if newAPIError != nil {
+			if !types.IsRecordErrorLog(newAPIError) {
+				service.RecordRelayErrorLog(c, 0, newAPIError, relayInfo)
+			}
 			service.RecordRequestPolicyTermination(c, newAPIError)
 			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
-			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
-			upstreamURLs := common.UpstreamAddresses(c)
+			upstream := newAPIError.GetErrorType() != types.ErrorTypeNewAPIError
+			fault := common.BanlvFaultOf(newAPIError.StatusCode, string(newAPIError.GetErrorCode()), string(newAPIError.GetErrorType()), newAPIError.Error(), upstream)
+			banlvClient := strings.HasPrefix(c.GetString("token_name"), "办侣-") || model.BanlvRunID(c) != ""
+			statusCode := newAPIError.StatusCode
+			if banlvClient {
+				statusCode = fault.Status
+			}
+			c.Header("x-should-retry", fmt.Sprint(fault.Retry))
+			if (fault.Code == "BL-1105" || fault.Code == "BL-1305") && c.Writer.Header().Get("Retry-After") == "" {
+				c.Header("Retry-After", "1")
+			}
 			if relayFormat != types.RelayFormatOpenAIRealtime && c.Writer.Written() &&
 				strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
-				writeRelayStreamError(c, relayFormat, newAPIError)
+				writeRelayStreamError(c, relayFormat, newAPIError, fault, requestId)
 				return
 			}
 			if relayFormat != types.RelayFormatOpenAIRealtime {
@@ -116,15 +128,16 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			}
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
-				helper.WssError(c, ws, newAPIError.ToOpenAIError(upstreamURLs...))
+				helper.WssError(c, ws, types.OpenAIError{Message: fault.PublicMessage(requestId, false), Type: "banlv_error", Code: fault.OpenAICode})
 			case types.RelayFormatClaude:
-				c.JSON(newAPIError.StatusCode, gin.H{
-					"type":  "error",
-					"error": newAPIError.ToClaudeError(upstreamURLs...),
+				c.JSON(statusCode, gin.H{
+					"type":       "error",
+					"error":      fault.ClaudeError(requestId),
+					"request_id": requestId,
 				})
 			default:
-				c.JSON(newAPIError.StatusCode, gin.H{
-					"error": newAPIError.ToOpenAIError(upstreamURLs...),
+				c.JSON(statusCode, gin.H{
+					"error": fault.OpenAIError(requestId),
 				})
 			}
 		}
@@ -290,7 +303,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 }
 
-func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *types.NewAPIError) {
+func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *types.NewAPIError, fault common.BanlvFault, requestID string) {
 	// 心跳提交响应头后，最终错误继续通过同一个流返回。
 	status, _ := common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus)
 	if status == nil {
@@ -298,12 +311,20 @@ func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *t
 		common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, status)
 	}
 	status.MarkFailed(string(apiError.GetErrorCode()), string(apiError.GetErrorType()), apiError.StatusCode)
-	upstreamURLs := common.UpstreamAddresses(c)
 	if format == types.RelayFormatClaude {
-		_ = helper.ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: apiError.ToClaudeError(upstreamURLs...)})
+		_ = helper.ClaudeData(c, dto.ClaudeResponse{Type: "error", Error: fault.ClaudeError(requestID)})
 		return
 	}
-	_ = helper.ObjectData(c, gin.H{"error": apiError.ToOpenAIError(upstreamURLs...)})
+	if format == types.RelayFormatOpenAIResponses || format == types.RelayFormatOpenAIResponsesCompaction {
+		payload, _ := common.Marshal(gin.H{"type": "response.failed", "response": gin.H{
+			"id": helper.GetResponseID(c), "object": "response", "status": "failed",
+			"error": gin.H{"code": fault.OpenAICode, "message": fault.PublicMessage(requestID, false),
+				"banlv_code": fault.Code, "request_id": requestID},
+		}})
+		_ = helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: "response.failed"}, string(payload))
+		return
+	}
+	_ = helper.ObjectData(c, gin.H{"error": fault.OpenAIError(requestID)})
 	helper.Done(c)
 }
 
@@ -313,26 +334,22 @@ func writeRelayStreamError(c *gin.Context, format types.RelayFormat, apiError *t
 func CountClaudeTokens(c *gin.Context) {
 	request, err := helper.GetAndValidateClaudeRequest(c)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"type": "error",
-			"error": gin.H{
-				"type":    "invalid_request_error",
-				"message": common.MessageWithRequestId(err.Error(), c.GetString(common.RequestIdKey)),
-			},
-		})
+		fault := common.BanlvFaultOf(http.StatusBadRequest, "invalid_request", "new_api_error", err.Error(), false)
+		c.Header("x-should-retry", "false")
+		c.JSON(http.StatusBadRequest, gin.H{"type": "error", "error": fault.ClaudeError(c.GetString(common.RequestIdKey)), "request_id": c.GetString(common.RequestIdKey)})
 		return
 	}
 
 	info := relaycommon.GenRelayInfoClaude(c, request)
 	inputTokens, err := service.CountRequestToken(c, request.GetTokenCountMeta(), info)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{
-			"type": "error",
-			"error": gin.H{
-				"type":    "api_error",
-				"message": common.MessageWithRequestId(err.Error(), c.GetString(common.RequestIdKey)),
-			},
-		})
+		fault := common.BanlvFaultOf(http.StatusInternalServerError, "count_token_failed", "new_api_error", err.Error(), false)
+		c.Header("x-should-retry", "true")
+		statusCode := http.StatusInternalServerError
+		if strings.HasPrefix(c.GetString("token_name"), "办侣-") || model.BanlvRunID(c) != "" {
+			statusCode = fault.Status
+		}
+		c.JSON(statusCode, gin.H{"type": "error", "error": fault.ClaudeError(c.GetString(common.RequestIdKey)), "request_id": c.GetString(common.RequestIdKey)})
 		return
 	}
 

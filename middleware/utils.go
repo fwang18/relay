@@ -1,7 +1,9 @@
 package middleware
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
@@ -17,19 +19,26 @@ func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code
 		codeStr = string(code[0])
 	}
 	userId := c.GetInt("id")
+	fault := common.BanlvFaultOf(statusCode, codeStr, "new_api_error", message, false)
+	if strings.HasPrefix(c.GetString("token_name"), "办侣-") || c.GetHeader("X-Banlv-Run-Id") != "" {
+		statusCode = fault.Status
+	}
+	c.Header("x-should-retry", fmt.Sprint(fault.Retry))
+	if fault.Code == "BL-1105" && c.Writer.Header().Get("Retry-After") == "" {
+		c.Header("Retry-After", "1")
+	}
+	requestID := c.GetString(common.RequestIdKey)
 	_, preparedPluginRoute := c.Get(pluginruntime.ContextKeyRouteRequest)
 	if !preparedPluginRoute || !RespondTaskPluginError(c, &dto.TaskError{
-		Code:       codeStr,
-		Message:    message,
+		Code:       fault.Code,
+		Message:    fault.PublicMessage(requestID, false),
 		StatusCode: statusCode,
 	}) {
-		c.JSON(statusCode, gin.H{
-			"error": gin.H{
-				"message": common.MessageWithRequestId(message, c.GetString(common.RequestIdKey)),
-				"type":    "new_api_error",
-				"code":    codeStr,
-			},
-		})
+		if strings.HasPrefix(c.Request.URL.Path, "/v1/messages") {
+			c.JSON(statusCode, gin.H{"type": "error", "error": fault.ClaudeError(requestID), "request_id": requestID})
+		} else {
+			c.JSON(statusCode, gin.H{"error": fault.OpenAIError(requestID)})
+		}
 	}
 	c.Abort()
 	logger.LogError(c.Request.Context(), common.LogText("user %d | %s", userId, message))

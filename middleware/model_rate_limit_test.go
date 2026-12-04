@@ -130,11 +130,10 @@ func TestModelMemoryRateLimitRejectionsReturnOpenAIError(t *testing.T) {
 
 			resp := performRateLimitRequest(router, "/", "127.0.0.1:1000")
 			assert.Equal(t, http.StatusTooManyRequests, resp.Code)
-			message := i18n.Translate("", tc.messageKey, map[string]any{"Minutes": setting.ModelRequestRateLimitDurationMinutes, "Max": 1})
 			want, err := common.Marshal(gin.H{"error": gin.H{
-				"message": common.MessageWithRequestId(message, "req-limited"),
-				"type":    "new_api_error",
-				"code":    "",
+				"message": "[BL-1105] 请求太频繁，请稍后再试。 (request id: req-limited)",
+				"type":    "banlv_error", "code": "BL-1105", "param": nil,
+				"banlv_code": "BL-1105", "request_id": "req-limited",
 			}})
 			require.NoError(t, err)
 			assert.JSONEq(t, string(want), resp.Body.String())

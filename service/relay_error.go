@@ -79,7 +79,12 @@ func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *t
 // RecordRelayErrorLog writes the error log of a failed relay request when
 // error logs are on. channelId is 0 for a request that reached no channel.
 func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) {
-	if !constant.ErrorLogEnabled || !types.IsRecordErrorLog(err) {
+	if !constant.ErrorLogEnabled || err == nil {
+		return
+	}
+	upstream := err.GetErrorType() != types.ErrorTypeNewAPIError
+	fault := common.BanlvFaultOf(err.StatusCode, string(err.GetErrorCode()), string(err.GetErrorType()), err.Error(), upstream)
+	if !types.IsRecordErrorLog(err) && !(channelId == 0 && (fault.Code == "BL-1001" || fault.Code == "BL-1002" || fault.Code == "BL-1003")) {
 		return
 	}
 	userId := c.GetInt("id")
@@ -98,6 +103,14 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 	other.SetPublic("error_type", err.GetErrorType())
 	other.SetPublic("error_code", err.GetErrorCode())
 	other.SetPublic("status_code", err.StatusCode)
+	other.SetPublic("banlv_code", fault.Code)
+	if upstream {
+		other.SetAdmin("upstream_status", err.StatusCode)
+		other.SetAdmin("upstream_code", err.GetErrorCode())
+		other.SetAdmin("fault_source", "upstream")
+	} else {
+		other.SetAdmin("fault_source", "local")
+	}
 	AppendRelayLogAdminInfo(c, relayInfo, other)
 	appendRequestPluginRecord(relayInfo, other)
 	AppendResponseModelLogInfo(relayInfo, other)

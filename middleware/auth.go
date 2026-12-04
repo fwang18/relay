@@ -575,6 +575,7 @@ func TokenAuth() func(c *gin.Context) {
 		}
 		token, err := model.ValidateUserToken(key)
 		if token != nil {
+			c.Set("token_name", token.Name)
 			id := c.GetInt("id")
 			if id == 0 {
 				c.Set("id", token.UserId)
@@ -585,9 +586,16 @@ func TokenAuth() func(c *gin.Context) {
 				common.SysLog(common.LogText("TokenAuth ValidateUserToken database error: %s", err.Error()))
 				abortWithOpenAiMessage(c, http.StatusInternalServerError,
 					common.TranslateMessage(c, i18n.MsgDatabaseError))
+			} else if errors.Is(err, model.ErrTokenNotProvided) {
+				abortWithOpenAiMessage(c, http.StatusUnauthorized,
+					common.TranslateMessage(c, i18n.MsgTokenInvalid), types.ErrorCode("BL-1101"))
+			} else if token != nil && (token.Status == common.TokenStatusExhausted ||
+				(token.Status == common.TokenStatusEnabled && !token.UnlimitedQuota && token.RemainQuota <= 0)) {
+				abortWithOpenAiMessage(c, http.StatusUnauthorized,
+					common.TranslateMessage(c, i18n.MsgTokenInvalid), types.ErrorCode("BL-1002"))
 			} else {
 				abortWithOpenAiMessage(c, http.StatusUnauthorized,
-					common.TranslateMessage(c, i18n.MsgTokenInvalid))
+					common.TranslateMessage(c, i18n.MsgTokenInvalid), types.ErrorCode("BL-1102"))
 			}
 			return
 		}
