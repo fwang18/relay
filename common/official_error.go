@@ -257,6 +257,7 @@ func ApplyClientRequestIDHeaders(c *gin.Context) {
 	}
 	header := c.Writer.Header()
 	header.Del(RequestIdKey)
+	header.Del("X-New-Api-Version")
 	header.Set("Request-Id", requestID)
 	header.Set("X-Request-Id", requestID)
 }
