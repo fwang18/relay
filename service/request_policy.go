@@ -48,8 +48,11 @@ type RequestPolicyState struct {
 	RuleName          string
 	Successful        bool
 	OutcomeRecorded   bool
-	mu                sync.Mutex
-	events            []PolicyEvent
+	// ModerationSwitches counts channel switches made after an upstream
+	// content moderation rejection; one is allowed per request.
+	ModerationSwitches int
+	mu                 sync.Mutex
+	events             []PolicyEvent
 }
 
 func RequestPolicy(c *gin.Context) *RequestPolicyState {

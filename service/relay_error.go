@@ -15,6 +15,48 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const moderationSwitchKey = "relay:moderation-switch"
+
+// IsModerationBlock reports whether err is an upstream content moderation
+// rejection (HTTP 400 whose body matches common.ModerationBlockKeywords).
+// Billing violation errors are excluded: they stay on their own path.
+func IsModerationBlock(err *types.NewAPIError) bool {
+	if err == nil || err.GetErrorType() == types.ErrorTypeNewAPIError || IsViolationFeeCode(err.GetErrorCode()) || HasCSAMViolationMarker(err) {
+		return false
+	}
+	return common.IsModerationBlockText(err.StatusCode, string(err.GetErrorCode()), string(err.GetErrorType()), err.Error())
+}
+
+// ModerationRetryDecision lets a request rejected by upstream content moderation
+// move to the next channel of the group once. Nothing was generated and nothing
+// has reached the client, so replaying is safe whatever the tools or session
+// mode; a strict session binding does not hold the request on the blocked
+// channel. A second rejection, or an error of another kind, is left to the
+// callers' normal retry decision (decided is false for the latter).
+func ModerationRetryDecision(c *gin.Context, channelID int, err *types.NewAPIError, remaining int) (decision PolicyDecision, decided bool) {
+	if !IsModerationBlock(err) {
+		return PolicyDecision{}, false
+	}
+	state := RequestPolicy(c)
+	stop := PolicyDecision{Action: "stop", Source: "moderation"}
+	switch {
+	case state.ModerationSwitches >= 1:
+		stop.Reason = "moderation_still_blocked"
+	case c.Writer.Written() || c.Request.Context().Err() != nil:
+		stop.Reason = "output_already_sent"
+	case GetChannelConstraints(c).SuppressesRetry():
+		stop.Reason = "pinned_channel"
+	case remaining <= 0:
+		stop.Reason = "attempt_budget_exhausted"
+	default:
+		state.ModerationSwitches++
+		c.Set(moderationSwitchKey, true)
+		ExcludeFailedFirstResponseChannel(c, channelID)
+		return PolicyDecision{Action: "retry", Reason: "moderation_block_switch_channel", Source: "moderation"}, true
+	}
+	return stop, true
+}
+
 // DecideRelayRetry is the single retry decision for relay attempts. The reason
 // is recorded in the request policy decision events of the log details.
 func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) PolicyDecision {

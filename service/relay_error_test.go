@@ -278,3 +278,69 @@ func TestRequestPolicyEventsReachLogAdminInfo(t *testing.T) {
 	AppendRelayLogAdminInfo(untouched, nil, other)
 	assert.NotContains(t, other.Snapshot()["admin_info"], "request_policy", "requests without decisions do not carry an empty record")
 }
+
+func TestModerationBlockSwitchesChannelOnce(t *testing.T) {
+	blocked := func(status int, message string) *types.NewAPIError {
+		return types.NewOpenAIError(errors.New(message), types.ErrorCodeBadResponseStatusCode, status)
+	}
+	moderation := blocked(http.StatusBadRequest, `{"error":{"message":"request blocked by moderation policy"}}`)
+	newContext := func() *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		return c
+	}
+	retry := PolicyDecision{Action: "retry", Reason: "moderation_block_switch_channel", Source: "moderation"}
+
+	t.Run("recognized wordings", func(t *testing.T) {
+		for _, message := range []string{"content_policy_violation", "Content filter triggered", "blocked by moderation", "含有敏感内容", "内容违规"} {
+			assert.True(t, IsModerationBlock(blocked(http.StatusBadRequest, message)), message)
+		}
+		assert.False(t, IsModerationBlock(blocked(http.StatusBadRequest, "max_tokens too large")))
+		assert.False(t, IsModerationBlock(blocked(http.StatusTooManyRequests, "moderation policy")), "only a 400 is a moderation rejection")
+		assert.False(t, IsModerationBlock(types.NewErrorWithStatusCode(errors.New("sensitive words detected"), types.ErrorCodeSensitiveWordsDetected, http.StatusBadRequest)), "local rejections are not upstream moderation")
+		assert.False(t, IsModerationBlock(nil))
+	})
+
+	t.Run("switches once past a strict session and skips the blocked channel", func(t *testing.T) {
+		c := newContext()
+		c.Set(ginKeyChannelAffinitySkipRetry, true)
+		decision, decided := ModerationRetryDecision(c, 4, moderation, 3)
+		require.True(t, decided)
+		assert.Equal(t, retry, decision)
+		assert.True(t, c.GetBool(moderationSwitchKey))
+		require.Len(t, GetChannelConstraints(c).Filters, 1)
+		assert.Equal(t, 4, GetChannelConstraints(c).Filters[0].ExcludedChannelID)
+
+		decision, decided = ModerationRetryDecision(c, 2, moderation, 2)
+		require.True(t, decided)
+		assert.Equal(t, PolicyDecision{Action: "stop", Reason: "moderation_still_blocked", Source: "moderation"}, decision)
+	})
+
+	t.Run("does not switch without budget, after output or on a pinned channel", func(t *testing.T) {
+		decision, decided := ModerationRetryDecision(newContext(), 4, moderation, 0)
+		require.True(t, decided)
+		assert.Equal(t, "attempt_budget_exhausted", decision.Reason)
+
+		written := newContext()
+		_, _ = written.Writer.WriteString("data: x\n\n")
+		decision, _ = ModerationRetryDecision(written, 4, moderation, 3)
+		assert.Equal(t, "output_already_sent", decision.Reason)
+
+		pinned := newContext()
+		GetChannelConstraints(pinned).AddPin(dto.ChannelPin{ChannelId: 4, Source: dto.PinSourceToken, Rank: dto.PinRankToken, RetryMode: dto.PinRetrySingleAttempt})
+		decision, _ = ModerationRetryDecision(pinned, 4, moderation, 3)
+		assert.Equal(t, "pinned_channel", decision.Reason)
+	})
+
+	t.Run("leaves other errors to the normal decision", func(t *testing.T) {
+		_, decided := ModerationRetryDecision(newContext(), 4, blocked(http.StatusBadGateway, "bad gateway"), 3)
+		assert.False(t, decided)
+	})
+
+	t.Run("never disables the channel", func(t *testing.T) {
+		previous := common.AutomaticDisableChannelEnabled
+		common.AutomaticDisableChannelEnabled = true
+		t.Cleanup(func() { common.AutomaticDisableChannelEnabled = previous })
+		assert.False(t, ShouldDisableChannel(blocked(http.StatusBadRequest, "request blocked by moderation policy: Permission denied")))
+	})
+}

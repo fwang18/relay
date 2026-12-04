@@ -232,7 +232,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		channel, channelErr := getChannel(c, relayInfo, retryParam)
 		if channelErr != nil {
 			logger.LogError(c, channelErr.Error())
-			if !firstResponseRecovery || newAPIError == nil {
+			if !(firstResponseRecovery || service.IsModerationBlock(newAPIError)) || newAPIError == nil {
 				newAPIError = channelErr
 			}
 			break
@@ -281,7 +281,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
 
-		decision, decided := service.FirstResponseRetryDecision(c, newAPIError, min(common.RetryTimes, 2)-attempts+1)
+		// A content moderation rejection is not a channel health sample.
+		relayInfo.PerformanceBusinessRejection = service.IsModerationBlock(newAPIError)
+		decision, decided := service.ModerationRetryDecision(c, channel.Id, newAPIError, common.RetryTimes-retryParam.GetRetry())
+		if !decided {
+			decision, decided = service.FirstResponseRetryDecision(c, newAPIError, min(common.RetryTimes, 2)-attempts+1)
+		}
 		if !decided {
 			decision = service.DecideRelayRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry())
 		}

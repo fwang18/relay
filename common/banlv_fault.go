@@ -38,12 +38,36 @@ var banlvFaults = map[string]BanlvFault{
 	"BL-1307": {Status: 503, Message: "线路波动，请稍后重试。", Retry: true},
 	"BL-1308": {Status: 503, Message: "线路波动，请稍后重试。", Retry: true},
 	"BL-1309": {Status: 503, Message: "线路波动，请稍后重试。", Retry: true},
+	"BL-1310": {Status: 400, Message: "这段对话里有内容被模型服务方的安全审核拦下了，请换个说法，或新开一个对话再试。"},
 	"BL-1401": {Status: 400, Message: "对话太长了，请压缩或新开对话。", OpenAICode: "context_length_exceeded"},
 	"BL-1402": {Status: 400, Message: "内容没通过安全检查，请修改后再发。"},
 	"BL-1403": {Status: 400, Message: "这个模型不支持这次请求。"},
 	"BL-1404": {Status: 400, Message: "附件太大或格式不支持。"},
 	"BL-1901": {Status: 503, Message: "线路波动，请稍后重试。", Retry: true},
 	"BL-1999": {Status: 503, Message: "线路波动，请稍后重试。", Retry: true},
+}
+
+// ModerationBlockKeywords are the lowercase markers of an upstream content
+// moderation rejection. Add a marker here to recognize a new provider wording.
+var ModerationBlockKeywords = []string{
+	"blocked by moderation", "moderation policy", "content_policy", "content policy", "content_filter",
+	"content filter", "data_inspection_failed", "sensitive", "违规", "敏感", "内容安全",
+}
+
+// IsModerationBlockText reports whether an upstream 400 was a content moderation
+// rejection of the request. The upstream did not process the request, so the
+// same request may be sent to another channel.
+func IsModerationBlockText(status int, code, kind, message string) bool {
+	if status != http.StatusBadRequest {
+		return false
+	}
+	text := strings.ToLower(code + "\n" + kind + "\n" + message)
+	for _, keyword := range ModerationBlockKeywords {
+		if strings.Contains(text, keyword) {
+			return true
+		}
+	}
+	return false
 }
 
 func banlvFault(code string) BanlvFault {
@@ -94,6 +118,8 @@ func BanlvFaultOf(status int, code, kind, message string, upstream bool) BanlvFa
 			return banlvFault("BL-1401")
 		case status == 413 || has("request_too_large", "image too large", "unsupported image", "file too large"):
 			return banlvFault("BL-1404")
+		case IsModerationBlockText(status, code, kind, message):
+			return banlvFault("BL-1310")
 		case has("content_filter", "content_policy_violation", "data_inspection_failed", "sensitive", "内容安全", "违规"):
 			return banlvFault("BL-1402")
 		case status == 400 && has("invalid_request_error", "unsupported_parameter", "invalid_value", "stream_required"):
