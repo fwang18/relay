@@ -24,6 +24,8 @@ func TestBanlvFaultOfSeparatesCustomerAndProviderErrors(t *testing.T) {
 		{"context too long", "context_length_exceeded", "openai_error", "", "BL-1401", 400, true},
 		{"first response", "first_response_timeout", "new_api_error", "", "BL-1303", 504, false},
 		{"plugin stop after upstream connection", "response_rejected", "billing_error", "billing provider unavailable", "BL-1402", 400, true},
+		{"local route missing", "", "new_api_error", "not found", "BL-1403", 404, false},
+		{"local model lookup missing", "model_not_found", "new_api_error", "model not found", "BL-1202", 404, false},
 		{"unknown local", "", "new_api_error", "other", "BL-1999", 418, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -119,7 +119,7 @@ func BanlvFaultOf(status int, code, kind, message string, upstream bool) BanlvFa
 	if status == http.StatusRequestEntityTooLarge || status == http.StatusUnsupportedMediaType {
 		return banlvFault("BL-1404")
 	}
-	if status == http.StatusNotFound {
+	if status == http.StatusNotFound && code != "model_not_found" {
 		return banlvFault("BL-1403")
 	}
 	switch {
