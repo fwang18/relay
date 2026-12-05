@@ -60,7 +60,7 @@ func RefundFailedRequestBilling(c *gin.Context, info *relaycommon.RelayInfo, api
 		return nil
 	}
 	apiErr = service.NormalizeViolationFeeError(apiErr)
-	if !service.MarkFirstResponseReplaySafe(c, info, apiErr) && info.Billing != nil {
+	if info.Billing != nil {
 		info.Billing.Refund(c)
 	}
 	service.ChargeViolationFeeIfNeeded(c, info, apiErr)

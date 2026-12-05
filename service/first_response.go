@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
-	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -33,12 +31,9 @@ func ConfigureFirstResponse(c *gin.Context, info *relaycommon.RelayInfo) bool {
 	if seconds <= 0 || !info.IsStream {
 		return false
 	}
+	// How many channels one request may try is the relay's own setting; a
+	// client header never narrows it.
 	policy := &firstResponsePolicy{timeout: time.Duration(seconds) * time.Second, budget: 3}
-	if appRecoveryRequest(c) {
-		if budget, err := strconv.Atoi(c.GetHeader("X-Banlv-Attempt-Budget")); err == nil {
-			policy.budget = max(1, min(3, budget))
-		}
-	}
 	switch request := info.Request.(type) {
 	case *relaydto.OpenAIResponsesRequest:
 		policy.replay = safeInferenceTools(request.Tools, false)
@@ -124,30 +119,42 @@ func retryableUpstreamRejection(status int) bool {
 		status == http.StatusTooManyRequests || (status >= 500 && status <= 599)
 }
 
+// preOutputFailure reports a failure of the selected upstream before any byte
+// of the answer was produced: no first frame in time, the connection failed or
+// dropped, or the upstream rejected the request with a retryable status
+// (including a stream whose first frame was such an error).
 func preOutputFailure(c *gin.Context, err *types.NewAPIError) bool {
 	policy := firstResponse(c)
-	if policy == nil || err == nil || IsViolationFeeCode(err.GetErrorCode()) || c.Writer.Written() || c.Request.Context().Err() != nil ||
-		!policy.replay || types.IsSkipRetryError(err) || GetChannelConstraints(c).SuppressesRetry() {
+	if policy == nil || err == nil || IsViolationFeeCode(err.GetErrorCode()) || !policy.replay ||
+		types.IsSkipRetryError(err) || GetChannelConstraints(c).SuppressesRetry() {
 		return false
 	}
 	switch err.GetErrorCode() {
-	case FirstResponseTimeoutCode, FirstResponseDisconnectCode:
+	case FirstResponseTimeoutCode, FirstResponseDisconnectCode, types.ErrorCodeDoRequestFailed:
 		return true
 	case types.ErrorCodeModelNotFound, types.ErrorCodeGetChannelFailed:
 		return false
 	}
-	status := err.StatusCode
-	return policy.upstreamRejected && retryableUpstreamRejection(status)
+	return policy.upstreamRejected && retryableUpstreamRejection(err.StatusCode)
 }
 
+// FirstResponseRetryDecision decides the stream failures the first-response
+// layer knows to be safe to send to another channel. Everything else is left
+// to DecideRelayRetry (decided is false), as in a relay without this layer.
 func FirstResponseRetryDecision(c *gin.Context, err *types.NewAPIError, remaining int) (PolicyDecision, bool) {
 	policy := firstResponse(c)
 	if policy == nil || err == nil {
 		return PolicyDecision{}, false
 	}
 	source := "first_response"
+	if c.Writer.Written() {
+		return PolicyDecision{Action: "stop", Reason: "output_already_sent", Source: source}, true
+	}
+	if c.Request.Context().Err() != nil {
+		return PolicyDecision{Action: "stop", Reason: "client_gone", Source: source}, true
+	}
 	if !preOutputFailure(c, err) {
-		return PolicyDecision{Action: "stop", Reason: "output_or_replay_safety_unknown", Source: source}, true
+		return PolicyDecision{}, false
 	}
 	if remaining <= 0 || policy.attempts >= policy.budget {
 		return PolicyDecision{Action: "stop", Reason: "attempt_budget_exhausted", Source: source}, true
@@ -160,25 +167,4 @@ func FirstResponseRetryDecision(c *gin.Context, err *types.NewAPIError, remainin
 
 func ExcludeFailedFirstResponseChannel(c *gin.Context, id int) {
 	GetChannelConstraints(c).AddFilter(dto.ChannelFilter{Kind: dto.FilterFailedResponseChannel, ExcludedChannelID: id})
-}
-
-// A second HTTP request can reserve quota again only after the previous
-// reservation has been released. Same-request channel switching never gets here.
-func appRecoveryRequest(c *gin.Context) bool {
-	return c.GetHeader("X-Banlv-Auto-Recovery") == "1" && model.BanlvRunID(c) != ""
-}
-
-func MarkFirstResponseReplaySafe(c *gin.Context, info *relaycommon.RelayInfo, err *types.NewAPIError) bool {
-	if !appRecoveryRequest(c) || !preOutputFailure(c, err) {
-		return false
-	}
-	if info.Billing != nil {
-		billing, ok := info.Billing.(*BillingSession)
-		if !ok || !billing.refundBeforeReplay(c) {
-			return false
-		}
-	}
-	c.Header("X-Banlv-Retry-Safe", "before_output")
-	c.Header("X-Banlv-Attempts-Used", strconv.Itoa(firstResponse(c).attempts))
-	return true
 }

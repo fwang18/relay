@@ -12,6 +12,8 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func firstResponseContext(t *testing.T, request *dto.OpenAIResponsesRequest) *gin.Context {
@@ -36,22 +38,68 @@ func TestFirstResponseStrictOnlyAllowsStatelessFallback(t *testing.T) {
 		{"encrypted", dto.OpenAIResponsesRequest{Input: []byte(`[{"type":"reasoning","encrypted_content":"opaque"}]`)}, "stop"},
 		{"previous response", dto.OpenAIResponsesRequest{PreviousResponseID: "resp_1"}, "stop"},
 		{"tool already called", dto.OpenAIResponsesRequest{Input: []byte(`[{"type":"function_call_output"}]`)}, "stop"},
-		{"hosted side effect", dto.OpenAIResponsesRequest{Tools: []byte(`[{"type":"mcp"}]`)}, "stop"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := firstResponseContext(t, &tc.request)
 			err := types.NewErrorWithStatusCode(errors.New("attempt timed out"), FirstResponseTimeoutCode, 504)
-			if got, _ := FirstResponseRetryDecision(c, err, 1); got.Action != tc.want {
-				t.Fatalf("decision %+v", got)
-			}
-			if got, _ := FirstResponseRetryDecision(c, err, 0); got.Action != "stop" {
-				t.Fatalf("exhausted: %+v", got)
-			}
+			got, decided := FirstResponseRetryDecision(c, err, 1)
+			require.True(t, decided)
+			assert.Equal(t, tc.want, got.Action)
+			got, _ = FirstResponseRetryDecision(c, err, 0)
+			assert.Equal(t, "stop", got.Action)
 		})
 	}
 }
 
-func TestFirstResponseSelectsDifferentChannelWithinCallerBudget(t *testing.T) {
+// Every failure before output is the relay's to retry: a timeout, a refused
+// or dropped connection and a stream that opened with an error all switch
+// channels. Failures the layer cannot vouch for go back to the stock decision
+// instead of stopping the request.
+func TestFirstResponsePreOutputFailuresSwitchChannels(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		request  dto.OpenAIResponsesRequest
+		err      *types.NewAPIError
+		rejected int
+		decided  bool
+		want     string
+	}{
+		{"first frame timeout", dto.OpenAIResponsesRequest{}, types.NewErrorWithStatusCode(errors.New("timed out"), FirstResponseTimeoutCode, 504), 0, true, "retry"},
+		{"dropped before output", dto.OpenAIResponsesRequest{}, types.NewErrorWithStatusCode(errors.New("eof"), FirstResponseDisconnectCode, 502), 0, true, "retry"},
+		{"connection refused", dto.OpenAIResponsesRequest{}, types.NewError(errors.New("dial tcp: connection refused"), types.ErrorCodeDoRequestFailed), 0, true, "retry"},
+		{"stream opened with overload", dto.OpenAIResponsesRequest{}, types.NewErrorWithStatusCode(errors.New("Overloaded"), types.ErrorCodeBadResponseStatusCode, 529), 529, true, "retry"},
+		{"upstream 503", dto.OpenAIResponsesRequest{}, types.NewErrorWithStatusCode(errors.New("server failed"), types.ErrorCodeBadResponseStatusCode, 503), 503, true, "retry"},
+		{"hosted tool timeout", dto.OpenAIResponsesRequest{Tools: []byte(`[{"type":"mcp"}]`)}, types.NewErrorWithStatusCode(errors.New("timed out"), FirstResponseTimeoutCode, 504), 0, false, ""},
+		{"upstream bad request", dto.OpenAIResponsesRequest{}, types.NewErrorWithStatusCode(errors.New("bad"), types.ErrorCodeBadResponseStatusCode, 400), 400, false, ""},
+		{"model rejection", dto.OpenAIResponsesRequest{}, types.NewErrorWithStatusCode(errors.New("no channel for model"), types.ErrorCodeModelNotFound, 503), 503, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := firstResponseContext(t, &tc.request)
+			c.Set(ginKeyChannelAffinitySkipRetry, false)
+			BeginFirstResponseAttempt(c)
+			if tc.rejected != 0 {
+				NoteFirstResponseRejection(c, tc.rejected)
+			}
+			got, decided := FirstResponseRetryDecision(c, tc.err, 2)
+			require.Equal(t, tc.decided, decided, "%+v", got)
+			assert.Equal(t, tc.want, got.Action)
+		})
+	}
+}
+
+func TestFirstResponseStopsOnceOutputWasSent(t *testing.T) {
+	c := firstResponseContext(t, &dto.OpenAIResponsesRequest{})
+	BeginFirstResponseAttempt(c)
+	NoteFirstResponseRejection(c, http.StatusServiceUnavailable)
+	err := types.NewErrorWithStatusCode(errors.New("server failed"), types.ErrorCodeBadResponseStatusCode, 503)
+	_, err2 := c.Writer.WriteString("data: {\"type\":\"content_block_delta\"}\n\n")
+	require.NoError(t, err2)
+	got, decided := FirstResponseRetryDecision(c, err, 2)
+	require.True(t, decided)
+	assert.Equal(t, PolicyDecision{Action: "stop", Reason: "output_already_sent", Source: "first_response"}, got)
+}
+
+func TestFirstResponseIgnoresClientAttemptBudget(t *testing.T) {
 	db := setupChannelSelectAutoGroupsTest(t)
 	createChannelSelectAutoGroupsChannel(t, db, 7101, "default", "probe-model")
 	createChannelSelectAutoGroupsChannel(t, db, 7102, "default", "probe-model")
@@ -63,88 +111,29 @@ func TestFirstResponseSelectsDifferentChannelWithinCallerBudget(t *testing.T) {
 	ConfigureFirstResponse(c, &relaycommon.RelayInfo{Request: &dto.OpenAIResponsesRequest{}, IsStream: true})
 	BeginFirstResponseAttempt(c)
 	err := types.NewErrorWithStatusCode(errors.New("first attempt timed out"), FirstResponseTimeoutCode, 504)
-	if got, _ := FirstResponseRetryDecision(c, err, 2); got.Action != "stop" {
-		t.Fatalf("caller budget exceeded: %+v", got)
-	}
+	got, _ := FirstResponseRetryDecision(c, err, 2)
+	assert.Equal(t, "retry", got.Action)
+	assert.Empty(t, c.Writer.Header().Get("X-Banlv-Retry-Safe"))
 	param := &RetryParam{Ctx: c, TokenGroup: "default", ModelName: "probe-model", Retry: common.GetPointer(1)}
 	ExcludeFailedFirstResponseChannel(c, 7101)
 	next, _, selectErr := CacheGetRandomSatisfiedChannel(param)
-	if selectErr != nil || next == nil || next.Id != 7102 {
-		t.Fatalf("next: %v, %v", next, selectErr)
-	}
+	require.NoError(t, selectErr)
+	require.NotNil(t, next)
+	assert.Equal(t, 7102, next.Id)
 	ExcludeFailedFirstResponseChannel(c, 7102)
 	next, _, selectErr = CacheGetRandomSatisfiedChannel(param)
-	if selectErr != nil || next != nil {
-		t.Fatalf("all failed: %v, %v", next, selectErr)
-	}
+	require.NoError(t, selectErr)
+	assert.Nil(t, next)
 }
 
 func TestFirstResponseOnlySwitchesForUpstreamAuthRejection(t *testing.T) {
 	c := firstResponseContext(t, &dto.OpenAIResponsesRequest{})
+	c.Set(ginKeyChannelAffinitySkipRetry, false)
 	err := types.NewErrorWithStatusCode(errors.New("credential rejected"), types.ErrorCodeBadResponseStatusCode, http.StatusForbidden)
-	if decision, _ := FirstResponseRetryDecision(c, err, 1); decision.Action != "stop" {
-		t.Fatalf("local rejection: %+v", decision)
-	}
+	_, decided := FirstResponseRetryDecision(c, err, 1)
+	assert.False(t, decided, "a local rejection is left to the stock decision")
 	NoteFirstResponseRejection(c, http.StatusForbidden)
-	if decision, _ := FirstResponseRetryDecision(c, err, 1); decision.Action != "retry" {
-		t.Fatalf("upstream rejection: %+v", decision)
-	}
-}
-
-func TestFirstResponseNeverRetriesAfterCommitOrLocalRejection(t *testing.T) {
-	c := firstResponseContext(t, &dto.OpenAIResponsesRequest{})
-	NoteFirstResponseRejection(c, http.StatusServiceUnavailable)
-	err := types.NewErrorWithStatusCode(errors.New("no channel for model"), types.ErrorCodeModelNotFound, 503)
-	if decision, _ := FirstResponseRetryDecision(c, err, 1); decision.Action != "stop" {
-		t.Fatalf("model rejection: %+v", decision)
-	}
-	err = types.NewErrorWithStatusCode(errors.New("server failed"), types.ErrorCodeBadResponseStatusCode, 503)
-	c.Writer.WriteHeaderNow()
-	if decision, _ := FirstResponseRetryDecision(c, err, 1); decision.Action != "stop" {
-		t.Fatalf("after output: %+v", decision)
-	}
-}
-
-type preOutputTestFunding struct {
-	err   error
-	calls int
-}
-
-func (*preOutputTestFunding) Source() string       { return BillingSourceWallet }
-func (*preOutputTestFunding) PreConsume(int) error { return nil }
-func (*preOutputTestFunding) Settle(int) error     { return nil }
-func (f *preOutputTestFunding) Refund() error      { f.calls++; return f.err }
-
-func TestFirstResponseMarkerRequiresCompletedRefund(t *testing.T) {
-	for _, test := range []struct {
-		name        string
-		refundError error
-		settled     bool
-		want        bool
-		calls       int
-	}{
-		{"released", nil, false, true, 1},
-		{"refund failed", errors.New("refund failed"), false, false, 1},
-		{"settled", nil, true, false, 0},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			c := firstResponseContext(t, &dto.OpenAIResponsesRequest{})
-			c.Request.Header.Set("X-Banlv-Run-Id", "test-run")
-			c.Request.Header.Set("X-Banlv-Auto-Recovery", "1")
-			funding := &preOutputTestFunding{err: test.refundError}
-			info := &relaycommon.RelayInfo{IsPlayground: true}
-			BeginFirstResponseAttempt(c)
-			info.Billing = &BillingSession{relayInfo: info, funding: funding, tokenConsumed: 5, settled: test.settled}
-			err := types.NewErrorWithStatusCode(errors.New("stream dropped before output"), FirstResponseDisconnectCode, 502)
-			if got := MarkFirstResponseReplaySafe(c, info, err); got != test.want {
-				t.Fatalf("marker = %v", got)
-			}
-			if funding.calls != test.calls {
-				t.Fatalf("refund calls = %d", funding.calls)
-			}
-			if got := c.Writer.Header().Get("X-Banlv-Retry-Safe") != ""; got != test.want {
-				t.Fatalf("header = %v", got)
-			}
-		})
-	}
+	got, decided := FirstResponseRetryDecision(c, err, 1)
+	require.True(t, decided)
+	assert.Equal(t, "retry", got.Action)
 }
