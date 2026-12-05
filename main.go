@@ -268,6 +268,12 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		common.SysError(common.LogText("server forced to shutdown: %v", err))
 	}
+	common.SysLog(common.LogText("http server drained"))
+	// Refunds and some log writes run in background goroutines right after a
+	// request ends; give them a moment before the process exits.
+	if grace := common.GetEnvOrDefault("SHUTDOWN_ASYNC_GRACE_SECONDS", 3); grace > 0 {
+		time.Sleep(time.Duration(grace) * time.Second)
+	}
 	// 内存中的看板数据保存入库，避免重启丢失未落库数据 (issue #5679)
 	if common.DataExportEnabled {
 		model.SaveQuotaDataCache()
