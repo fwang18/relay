@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -156,7 +157,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			}
 			logger.LogDebug(param.Ctx, "Auto selecting group: %s, priorityRetry: %d", autoGroup, priorityRetry)
 
-			channel, _ = model.GetRandomSatisfiedChannel(
+			channel, _ = satisfiedChannelOutsideCooldown(
 				autoGroup,
 				param.ModelName,
 				priorityRetry,
@@ -206,7 +207,7 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 		if FirstResponseTimeout(param.Ctx) > 0 || param.Ctx.GetBool(moderationSwitchKey) {
 			priorityRetry = 0
 		}
-		channel, err = model.GetRandomSatisfiedChannel(
+		channel, err = satisfiedChannelOutsideCooldown(
 			param.TokenGroup,
 			param.ModelName,
 			priorityRetry,
@@ -346,7 +347,9 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 			affinityUsable := false
 			preferred, err := model.CacheGetChannel(preferredChannelID)
 			affinitySatisfied := false
-			if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled {
+			// A strict session stays on its channel even while it cools down.
+			cooling := RequestPolicy(c).SessionMode != "strict" && isChannelCoolingDown(preferredChannelID, time.Now())
+			if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled && !cooling {
 				affinitySatisfied, _ = model.ChannelSatisfiesFilters(preferred, modelName, constraints.Filters)
 			}
 			if affinitySatisfied {

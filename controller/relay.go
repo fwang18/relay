@@ -284,6 +284,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		finishReply()
 
 		if newAPIError == nil {
+			service.NoteChannelOutcome(channel.Id, false, time.Now())
 			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
 			relayInfo.LastError = nil
 			return
@@ -291,6 +292,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
+		if c.Request.Context().Err() == nil {
+			service.NoteChannelOutcome(channel.Id, service.IsChannelUnreachableError(newAPIError), time.Now())
+		}
 
 		// A content moderation rejection is not a channel health sample.
 		relayInfo.PerformanceBusinessRejection = service.IsModerationBlock(newAPIError)
