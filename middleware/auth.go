@@ -494,6 +494,16 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 			c.Abort()
 			return
 		}
+		if ended, err := token.SessionEnded(); err != nil || ended {
+			if err != nil {
+				common.SysLog(common.LogText("TokenAuthReadOnly session check error: %v", err))
+				common.ApiErrorStatus(c, http.StatusInternalServerError, errors.New(common.TranslateMessage(c, i18n.MsgDatabaseError)))
+			} else {
+				common.ApiErrorStatus(c, http.StatusUnauthorized, errors.New(common.TranslateMessage(c, i18n.MsgTokenInvalid)))
+			}
+			c.Abort()
+			return
+		}
 
 		if allowIps := token.GetIpLimits(); len(allowIps) > 0 {
 			ip := net.ParseIP(c.ClientIP())

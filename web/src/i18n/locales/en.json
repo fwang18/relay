@@ -646,6 +646,7 @@
     "API token creation": "API token creation",
     "API token deletion": "API token deletion",
     "API token key access": "API token key access",
+    "API token bound to login session": "API token bound to login session",
     "API token management": "API token management",
     "API token status update": "API token status update",
     "API URL": "API URL",

@@ -646,6 +646,7 @@
     "API token creation": "Création de jeton API",
     "API token deletion": "Suppression de jeton API",
     "API token key access": "Consultation de la clé du jeton API",
+    "API token bound to login session": "Jeton API lié à la session de connexion",
     "API token management": "Gestion des tokens API",
     "API token status update": "Modification du statut du jeton API",
     "API URL": "URL de l'API",

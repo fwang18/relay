@@ -646,6 +646,7 @@
     "API token creation": "API 權杖建立",
     "API token deletion": "API 權杖刪除",
     "API token key access": "API 權杖金鑰檢視",
+    "API token bound to login session": "API 權杖綁定登入工作階段",
     "API token management": "API令牌管理",
     "API token status update": "API 權杖狀態更新",
     "API URL": "API URL",

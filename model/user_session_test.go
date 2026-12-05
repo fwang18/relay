@@ -653,3 +653,50 @@ func TestPasswordResetBumpsAuthVersionAndRevokesSessions(t *testing.T) {
 	assert.Equal(t, UserSessionStatusRevoked, storedSession.Status)
 	assert.Equal(t, "password_reset", storedSession.RevokedReason)
 }
+
+// A token bound to a session keeps working while the session is refreshed
+// (the sid stays the same) and stops at the next request once the session is
+// revoked. Binding gives the token a new key, so a copy of the old key stops
+// working too; an unbound token is not affected by any session.
+func TestTokenBoundToSessionEndsWithTheSession(t *testing.T) {
+	setupUserSessionTest(t)
+	require.NoError(t, DB.AutoMigrate(&Token{}))
+	now := time.Now().Unix()
+	createUserSessionTestUser(t, 1010, 1)
+	session := newTestUserSession("bind-session", 1010, now)
+	require.NoError(t, CreateUserSession(session))
+
+	newToken := func(key string) Token {
+		token := Token{UserId: 1010, Key: key, Name: "bind-" + key, Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}
+		require.NoError(t, token.Insert())
+		t.Cleanup(func() { _ = DB.Unscoped().Delete(&Token{}, token.Id).Error })
+		return token
+	}
+	bound := newToken("bindsessionoldkey000000000000000000000000000001")
+	unbound := newToken("bindsessionfreekey00000000000000000000000000002")
+
+	_, err := BindTokenToSession(bound.Id, 2020, session.SID)
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound, "another user's token cannot be bound")
+
+	rebound, err := BindTokenToSession(bound.Id, 1010, session.SID)
+	require.NoError(t, err)
+	assert.NotEqual(t, bound.Key, rebound.Key)
+	assert.Equal(t, session.SID, rebound.SessionSID)
+	_, err = ValidateUserToken(bound.Key)
+	assert.ErrorIs(t, err, ErrTokenInvalid, "the old key stops working")
+	_, err = ValidateUserToken(rebound.Key)
+	require.NoError(t, err)
+
+	_, err = RotateUserSessionRefresh(1010, session.SID, session.RefreshHash, "next-hash", now+10, 30*time.Second)
+	require.NoError(t, err)
+	_, err = ValidateUserToken(rebound.Key)
+	require.NoError(t, err, "a refresh keeps the binding")
+
+	revoked, err := RevokeUserSession(1010, session.SID, "user_revoked")
+	require.NoError(t, err)
+	require.True(t, revoked)
+	_, err = ValidateUserToken(rebound.Key)
+	assert.ErrorIs(t, err, ErrTokenInvalid)
+	_, err = ValidateUserToken(unbound.Key)
+	assert.NoError(t, err)
+}

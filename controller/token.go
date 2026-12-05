@@ -207,6 +207,34 @@ func GetTokenKey(c *gin.Context) {
 	})
 }
 
+// BindTokenSession binds one of the user's tokens to the dashboard login
+// session making the request and returns its new key. Only a browser session
+// can do this: the binding names that session's sid, which stays the same
+// across refreshes, so the token stops working once the user logs out or the
+// session is revoked.
+func BindTokenSession(c *gin.Context) {
+	identity, ok := requireBrowserSession(c)
+	if !ok {
+		return
+	}
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	token, err := model.BindTokenToSession(id, identity.UserID, identity.SessionID)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	params := tokenAuditParams(c)
+	params["id"], params["name"] = token.Id, token.Name
+	common.SetContextKey(c, constant.ContextKeyTokenAuditSucceeded, true)
+	common.ApiSuccess(c, gin.H{
+		"key": token.GetFullKey(),
+	})
+}
+
 func GetTokenStatus(c *gin.Context) {
 	tokenId := c.GetInt("token_id")
 	userId := c.GetInt("id")

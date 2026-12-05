@@ -646,6 +646,7 @@
     "API token creation": "API 令牌创建",
     "API token deletion": "API 令牌删除",
     "API token key access": "API 令牌密钥查看",
+    "API token bound to login session": "API 令牌绑定登录会话",
     "API token management": "API令牌管理",
     "API token status update": "API 令牌状态更新",
     "API URL": "API URL",

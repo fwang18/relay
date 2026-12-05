@@ -646,6 +646,7 @@
     "API token creation": "API トークンの作成",
     "API token deletion": "API トークンの削除",
     "API token key access": "API トークンキーの表示",
+    "API token bound to login session": "API トークンをログインセッションに紐付け",
     "API token management": "APIトークン管理",
     "API token status update": "API トークンの状態更新",
     "API URL": "API URL",

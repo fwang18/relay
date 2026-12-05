@@ -646,6 +646,7 @@
     "API token creation": "Создание токена API",
     "API token deletion": "Удаление токена API",
     "API token key access": "Просмотр ключа токена API",
+    "API token bound to login session": "Токен API привязан к сеансу входа",
     "API token management": "Управление API токенами",
     "API token status update": "Изменение статуса токена API",
     "API URL": "URL API",

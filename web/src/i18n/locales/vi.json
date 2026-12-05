@@ -646,6 +646,7 @@
     "API token creation": "Tạo mã thông báo API",
     "API token deletion": "Xóa mã thông báo API",
     "API token key access": "Xem khóa mã thông báo API",
+    "API token bound to login session": "Mã thông báo API gắn với phiên đăng nhập",
     "API token management": "Quản lý token API",
     "API token status update": "Cập nhật trạng thái mã thông báo API",
     "API URL": "API URL",

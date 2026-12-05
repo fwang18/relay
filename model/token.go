@@ -31,9 +31,14 @@ type Token struct {
 	AutoGroups         string         `json:"-" gorm:"type:text"`
 	DeletedAt          gorm.DeletedAt `gorm:"index"`
 	// 允许用此令牌查询所属用户的额度；新建令牌默认开启，已有令牌升级后保持关闭
-	AllowUserQuotaQuery bool   `json:"allow_user_quota_query"`
-	CacheExpiresAt      int64  `json:"-" gorm:"-"`
-	CacheMAC            string `json:"-" gorm:"-"`
+	AllowUserQuotaQuery bool `json:"allow_user_quota_query"`
+	// SessionSID binds the token to a dashboard login session (its sid, which
+	// stays the same across refreshes). Empty means unbound: the token works
+	// on its own, as tokens always did. A bound token stops working once that
+	// session is logged out, revoked or expired.
+	SessionSID     string `json:"-" gorm:"column:session_sid;type:varchar(64);default:'';index:idx_tokens_session_sid"`
+	CacheExpiresAt int64  `json:"-" gorm:"-"`
+	CacheMAC       string `json:"-" gorm:"-"`
 }
 
 func (token *Token) GetAutoGroups() ([]string, error) {
@@ -250,6 +255,13 @@ func ValidateUserToken(key string) (token *Token, err error) {
 					common.SysLog(common.LogText("failed to update token status%s", err.Error()))
 				}
 			}
+			return token, ErrTokenInvalid
+		}
+		ended, err := token.SessionEnded()
+		if err != nil {
+			return token, fmt.Errorf("%w: %v", ErrDatabase, err)
+		}
+		if ended {
 			return token, ErrTokenInvalid
 		}
 		return token, nil
@@ -517,4 +529,49 @@ func invalidateTokensCache(tokens []Token) error {
 		}
 	}
 	return firstErr
+}
+
+// SessionEnded reports whether the login session a bound token belongs to has
+// been logged out, revoked or has expired. It is checked when a request
+// starts; a request already running is left to finish.
+func (token *Token) SessionEnded() (bool, error) {
+	if token.SessionSID == "" {
+		return false, nil
+	}
+	session, err := GetUserSessionCached(token.SessionSID)
+	if errors.Is(err, ErrUserSessionInactive) || errors.Is(err, gorm.ErrRecordNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return session.UserID != token.UserId, nil
+}
+
+// BindTokenToSession binds one of the user's tokens to a login session and
+// gives it a new key, so a key copied before the binding stops working too.
+func BindTokenToSession(id int, userID int, sid string) (*Token, error) {
+	if id <= 0 || userID <= 0 || sid == "" {
+		return nil, ErrTokenInvalid
+	}
+	key, err := common.GenerateKey()
+	if err != nil {
+		return nil, err
+	}
+	var token Token
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).Where("id = ? AND user_id = ?", id, userID).First(&token).Error; err != nil {
+			return err
+		}
+		if cacheErr := invalidateTokenCacheForMutation(token.Key); cacheErr != nil {
+			common.SysLog(common.LogText("failed to invalidate token cache before session binding: %s", cacheErr.Error()))
+		}
+		token.Key = key
+		token.SessionSID = sid
+		return tx.Model(&token).Select("key", "session_sid").Updates(&token).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &token, nil
 }
