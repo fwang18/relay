@@ -134,7 +134,7 @@ func RecordRelayErrorLog(c *gin.Context, channelId int, err *types.NewAPIError, 
 		return
 	}
 	upstream := err.GetErrorType() != types.ErrorTypeNewAPIError
-	fault := common.BanlvFaultOf(err.StatusCode, string(err.GetErrorCode()), string(err.GetErrorType()), err.Error(), upstream)
+	fault := BanlvFaultOfError(err)
 	if !types.IsRecordErrorLog(err) && !(channelId == 0 && (fault.Code == "BL-1001" || fault.Code == "BL-1002" || fault.Code == "BL-1003")) {
 		return
 	}
@@ -215,6 +215,20 @@ func upstreamRawForLog(c *gin.Context, body string) string {
 
 // UpstreamErrorFieldsOf returns the vendor error fields an attempt received,
 // before any gateway wording is added to the message.
+// BanlvFaultOfError classifies a relay error. An upstream error is read by
+// the upstream's own error type and code as well as the relay's wrapper, so an
+// upstream "400 invalid_request_error" is not taken for a passing line fault.
+func BanlvFaultOfError(err *types.NewAPIError) common.BanlvFault {
+	upstream := err.GetErrorType() != types.ErrorTypeNewAPIError
+	code, kind := string(err.GetErrorCode()), string(err.GetErrorType())
+	if upstream {
+		fields := UpstreamErrorFieldsOf(err)
+		code = strings.TrimSpace(code + " " + fields.Code)
+		kind = strings.TrimSpace(kind + " " + fields.Type)
+	}
+	return common.BanlvFaultOf(err.StatusCode, code, kind, err.Error(), upstream)
+}
+
 func UpstreamErrorFieldsOf(err *types.NewAPIError) common.UpstreamErrorFields {
 	if err == nil {
 		return common.UpstreamErrorFields{}

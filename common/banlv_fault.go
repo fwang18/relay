@@ -196,6 +196,12 @@ func BanlvFaultOf(status int, code, kind, message string, upstream bool) BanlvFa
 	if status == http.StatusRequestEntityTooLarge || status == http.StatusUnsupportedMediaType {
 		return banlvFault("BL-1404")
 	}
+	if code == "pdf_text_unavailable" {
+		// A model that cannot read PDF files got a PDF without readable text.
+		fault := banlvFault("BL-1404")
+		fault.Message = "这个型号读不了 PDF 原件，这份 PDF 里也没读出文字（可能是扫描件或加了密）。请换 GPT 或 Claude 型号，或把内容复制成文字再发。"
+		return fault
+	}
 	if status == http.StatusNotFound && code != "model_not_found" {
 		return banlvFault("BL-1403")
 	}

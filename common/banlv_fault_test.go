@@ -37,6 +37,7 @@ func TestBanlvFaultOfSeparatesCustomerAndProviderErrors(t *testing.T) {
 		{"plugin stop after upstream connection", "response_rejected", "billing_error", "billing provider unavailable", "BL-1402", 400, true},
 		{"local route missing", "", "new_api_error", "not found", "BL-1403", 404, false},
 		{"local model lookup missing", "model_not_found", "new_api_error", "model not found", "BL-1202", 404, false},
+		{"pdf without text for a model that reads no pdf", "pdf_text_unavailable", "new_api_error", "pdf attachment has no readable text", "BL-1404", 400, false},
 		{"unknown local", "", "new_api_error", "other", "BL-1999", 418, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

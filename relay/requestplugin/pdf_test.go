@@ -3,6 +3,7 @@ package requestplugin
 import (
 	"bytes"
 	"compress/zlib"
+	"encoding/base64"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -309,4 +311,55 @@ func TestPDFToUnicodeBounds(t *testing.T) {
 	decoded := cmap.decode(strings.Repeat("A", 1<<20))
 	assert.Less(t, len(decoded), 1<<20)
 	assert.True(t, cmap.source.expired)
+}
+
+// simpleTextPDF is a one-page PDF whose page shows text.
+func simpleTextPDF(text string) []byte {
+	writer := newPDFWriter()
+	writer.pages()
+	writer.object(4, pdfStream("", textContent(text)))
+	writer.object(5, fontObject)
+	rows := map[int]string{0: "0000000000 65535 f"}
+	for number := 1; number <= 5; number++ {
+		rows[number] = fmt.Sprintf("%010d 00000 n", writer.offsets[number])
+	}
+	return writer.finish(writer.table(rows, ""))
+}
+
+// A channel that rejects PDF file parts gets the PDF's text in their place,
+// in chat and Responses bodies; other parts and fields stay as they were; a
+// PDF without readable text stops the request with a non-retryable error.
+func TestInlinePDFPartsSendsTextInsteadOfFile(t *testing.T) {
+	data := "data:application/pdf;base64," + base64.StdEncoding.EncodeToString(simpleTextPDF("Quarter report"))
+	chat := `{"model":"deepseek-v4-pro","max_tokens":7,"messages":[{"role":"user","content":[` +
+		`{"type":"file","file":{"filename":"r.pdf","file_data":"` + data + `"}},{"type":"text","text":"sum up"}]}]}`
+	out, apiErr := inlinePDFParts([]byte(chat))
+	require.Nil(t, apiErr)
+	var got map[string]any
+	require.NoError(t, common.Unmarshal(out, &got))
+	parts := got["messages"].([]any)[0].(map[string]any)["content"].([]any)
+	first := parts[0].(map[string]any)
+	assert.Equal(t, "text", first["type"])
+	assert.Contains(t, first["text"], "附件 r.pdf")
+	assert.Contains(t, first["text"], "Quarter report")
+	assert.Equal(t, map[string]any{"type": "text", "text": "sum up"}, parts[1])
+	assert.EqualValues(t, 7, got["max_tokens"])
+	assert.NotContains(t, string(out), "file_data")
+
+	responses := `{"input":[{"role":"user","content":[{"type":"input_file","filename":"r.pdf","file_data":"` + data + `"}]}]}`
+	out, apiErr = inlinePDFParts([]byte(responses))
+	require.Nil(t, apiErr)
+	assert.Contains(t, string(out), `"type":"input_text"`)
+	assert.Contains(t, string(out), "Quarter report")
+
+	untouched := `{"messages":[{"role":"user","content":"hi"}]}`
+	out, apiErr = inlinePDFParts([]byte(untouched))
+	require.Nil(t, apiErr)
+	assert.Equal(t, untouched, string(out))
+
+	blank := "data:application/pdf;base64," + base64.StdEncoding.EncodeToString(simpleTextPDF(""))
+	_, apiErr = inlinePDFParts([]byte(`{"messages":[{"role":"user","content":[{"type":"file","file":{"file_data":"` + blank + `"}}]}]}`))
+	require.NotNil(t, apiErr)
+	assert.Equal(t, ErrorCodePDFTextUnavailable, apiErr.GetErrorCode())
+	assert.Equal(t, 400, apiErr.StatusCode)
 }

@@ -404,3 +404,19 @@ func TestNoteIdempotencyKeyRepeat(t *testing.T) {
 	assert.False(t, NoteIdempotencyKeyRepeat(newContext("k-1"), 7, now.Add(13*time.Minute)), "outside the window")
 	assert.False(t, NoteIdempotencyKeyRepeat(newContext(""), 7, now))
 }
+
+// An upstream 400 whose body says invalid_request_error is a request the model
+// cannot serve, not a passing line fault, even when the relay wraps it with an
+// unknown code (LAYSO rejecting a PDF file part for DeepSeek).
+func TestBanlvFaultOfErrorReadsUpstreamType(t *testing.T) {
+	upstreamErr := types.WithOpenAIError(types.OpenAIError{
+		Message: "The request could not be completed through LAYSO.",
+		Type:    "invalid_request_error",
+		Param:   "Details unavailable in English",
+	}, http.StatusBadRequest)
+	assert.Equal(t, "BL-1403", BanlvFaultOfError(upstreamErr).Code)
+	assert.False(t, BanlvFaultOfError(upstreamErr).Retry)
+
+	overloaded := types.WithOpenAIError(types.OpenAIError{Message: "busy", Type: "overloaded_error"}, http.StatusServiceUnavailable)
+	assert.Equal(t, "BL-1305", BanlvFaultOfError(overloaded).Code)
+}

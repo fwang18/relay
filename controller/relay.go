@@ -108,7 +108,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			service.RecordRequestPolicyTermination(c, newAPIError)
 			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
 			upstream := newAPIError.GetErrorType() != types.ErrorTypeNewAPIError
-			fault := common.BanlvFaultOf(newAPIError.StatusCode, string(newAPIError.GetErrorCode()), string(newAPIError.GetErrorType()), newAPIError.Error(), upstream)
+			fault := service.BanlvFaultOfError(newAPIError)
 			banlvClient := common.IsBanlvClient(c) || model.BanlvRunID(c) != ""
 			statusCode := newAPIError.StatusCode
 			if banlvClient {

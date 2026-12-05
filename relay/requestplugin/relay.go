@@ -351,6 +351,10 @@ var attemptStages = []struct {
 // override, which has the last word. It returns the body for the override;
 // the header.patch effects wait on info for ApplyHeaderOverride.
 func Outbound(c *gin.Context, info *relaycommon.RelayInfo, body []byte) ([]byte, *types.NewAPIError) {
+	body, apiErr := inlinePDFText(info, body)
+	if apiErr != nil {
+		return nil, apiErr
+	}
 	plan := planOf(c)
 	if plan == nil {
 		return body, nil
