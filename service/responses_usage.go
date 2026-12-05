@@ -96,6 +96,9 @@ func (a *ResponsesUsageAccumulator) Finish() *dto.Usage {
 		a.imageCounter.Commit(a.info)
 		a.imageCommitted = true
 	}
+	if a.usage.PromptTokens == 0 && a.usage.CompletionTokens == 0 && a.usage.InputTokens == 0 && a.usage.OutputTokens == 0 {
+		a.info.UpstreamUsageMissing = true
+	}
 	if a.usage.CompletionTokens == 0 {
 		if output := a.outputText.String(); output != "" {
 			a.usage.CompletionTokens = tokenkit.Count(a.info.GetUpstreamModelName(), output)

@@ -274,6 +274,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		finishReply := requestplugin.Reply(c, relayFormat, relayInfo)
 		service.MarkRelayAttemptStart(c)
 		service.StartOutputCap(c, relayFormat, relayInfo)
+		service.ResetAttemptUsageFacts(c, relayInfo)
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:
 			newAPIError = relay.WssHelper(c, relayInfo)

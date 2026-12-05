@@ -410,6 +410,12 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		ObserveChannelAffinityUsageCacheByRelayFormat(ctx, billingUsage, relayInfo.GetFinalRequestRelayFormat())
 		ObserveChannelSpeed(ctx, relayInfo, billingUsage.CompletionTokens)
 	}
+	waived := waiveUnbilledUpstreamUsage(ctx, relayInfo, originUsage)
+	if waived {
+		// The channel's upstream charges nothing when it returns no usage,
+		// so neither does the relay; the zero usage takes the no-charge path.
+		billingUsage = &dto.Usage{}
+	}
 
 	adminRejectReason := common.GetContextKeyString(ctx, constant.ContextKeyAdminRejectReason)
 	summary := calculateTextQuotaSummary(ctx, relayInfo, billingUsage)
@@ -459,8 +465,15 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		extraContent = append(extraContent, common.NewMessage("Audio input cost {{quota}}", map[string]any{"quota": logger.FormatQuota(common.QuotaFromDecimal(q))}))
 	}
 
-	if !summary.hasBillableUsage() {
+	if waived {
+		summary.Quota = 0
+		summary.FixedPriceBilling = false
+		summary.ToolCallSurchargeQuota = decimal.Zero
+		extraContent = append(extraContent, common.NewMessage("Upstream returned no usage and this line does not charge for that, so nothing was charged"))
+	} else if !summary.hasBillableUsage() {
 		extraContent = append(extraContent, common.NewMessage("Upstream returned no usage, so nothing was charged (possibly an upstream timeout)"))
+	}
+	if !summary.hasBillableUsage() {
 		logger.LogError(ctx, common.LogText("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, summary.ModelName, relayInfo.FinalPreConsumedQuota))
 	} else {
 		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, summary.Quota)

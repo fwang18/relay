@@ -93,7 +93,10 @@ type RelayInfo struct {
 	FirstResponseTime time.Time
 	isFirstResponse   bool
 	//SendLastReasoningResponse bool
-	IsStream               bool
+	IsStream bool
+	// UpstreamUsageMissing is set when the stream ended without any usage
+	// from upstream and the relay estimated it from the received text.
+	UpstreamUsageMissing   bool
 	IsGeminiBatchEmbedding bool
 	IsPlayground           bool
 	UsePrice               bool
