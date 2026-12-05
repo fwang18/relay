@@ -264,6 +264,12 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				defer writeMutex.Unlock()
 				dataHandler(data, sr)
 			}()
+			// The answer reached the client's output limit: it already ended
+			// for the client, so stop reading and let upstream stop generating.
+			if service.OutputCapOf(c).Truncated() && !sr.IsStopped() {
+				info.StreamStatus.MarkCompleted()
+				sr.Done()
+			}
 			if sr.IsStopped() {
 				return
 			}

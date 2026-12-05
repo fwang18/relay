@@ -223,8 +223,10 @@ func ClaudeData(c *gin.Context, resp dto.ClaudeResponse) error {
 	if err != nil {
 		common.SysError(common.LogText("error marshalling stream response: %s", err.Error()))
 	} else {
-		c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
-		c.Render(-1, common.CustomEvent{Data: "data: " + string(maskStreamError(c, common.StripUpstreamCost(jsonData)))})
+		for _, event := range service.OutputCapOf(c).StreamEvent(resp.Type, string(jsonData)) {
+			c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", event.Type)})
+			c.Render(-1, common.CustomEvent{Data: "data: " + string(maskStreamError(c, common.StripUpstreamCost([]byte(event.Data))))})
+		}
 	}
 	_ = FlushWriter(c)
 	return nil
@@ -235,8 +237,10 @@ func ClaudeChunkData(c *gin.Context, resp dto.ClaudeResponse, data string) {
 		return
 	}
 
-	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
-	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("data: %s\n", maskStreamErrorString(c, common.StripUpstreamCostString(data)))})
+	for _, event := range service.OutputCapOf(c).StreamEvent(resp.Type, data) {
+		c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", event.Type)})
+		c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("data: %s\n", maskStreamErrorString(c, common.StripUpstreamCostString(event.Data)))})
+	}
 	_ = FlushWriter(c)
 }
 
@@ -245,13 +249,15 @@ func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data st
 		return fmt.Errorf("request context done: %w", c.Request.Context().Err())
 	}
 
-	event := common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)}
-	if err := event.Render(c.Writer); err != nil {
-		return err
-	}
-	event.Data = fmt.Sprintf("data: %s", maskStreamErrorString(c, common.StripUpstreamCostString(data)))
-	if err := event.Render(c.Writer); err != nil {
-		return err
+	for _, out := range service.OutputCapOf(c).StreamEvent(resp.Type, data) {
+		event := common.CustomEvent{Data: fmt.Sprintf("event: %s\n", out.Type)}
+		if err := event.Render(c.Writer); err != nil {
+			return err
+		}
+		event.Data = fmt.Sprintf("data: %s", maskStreamErrorString(c, common.StripUpstreamCostString(out.Data)))
+		if err := event.Render(c.Writer); err != nil {
+			return err
+		}
 	}
 	return FlushWriter(c)
 }
@@ -265,7 +271,9 @@ func StringData(c *gin.Context, str string) error {
 		return fmt.Errorf("request context done: %w", c.Request.Context().Err())
 	}
 
-	c.Render(-1, common.CustomEvent{Data: "data: " + maskStreamErrorString(c, common.StripUpstreamCostString(str))})
+	for _, event := range service.OutputCapOf(c).StreamEvent("", str) {
+		c.Render(-1, common.CustomEvent{Data: "data: " + maskStreamErrorString(c, common.StripUpstreamCostString(event.Data))})
+	}
 	return FlushWriter(c)
 }
 

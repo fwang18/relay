@@ -62,6 +62,9 @@ func IOCopyBytesGracefully(c *gin.Context, src *http.Response, data []byte) {
 	}
 
 	data = common.StripUpstreamCost(data)
+	if src == nil || src.StatusCode == http.StatusOK {
+		data = OutputCapOf(c).Body(data)
+	}
 	body := io.NopCloser(bytes.NewBuffer(data))
 
 	// We shouldn't set the header before we parse the response body, because the parse part may fail.
