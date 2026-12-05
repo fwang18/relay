@@ -302,16 +302,17 @@ func performLoginRequest(router http.Handler, path string, remoteAddr string, bo
 	return recorder
 }
 
-// Login is throttled per account (strict) with a per-IP backstop, and reading
-// a balance with an API token never spends the login budget. Each case runs
-// against Redis and the in-memory limiter.
-func TestLoginAndTokenReadUseSeparateBuckets(t *testing.T) {
+// Login counts failures only, per account and per IP. A success clears the
+// account's failures and makes its IP known, and a known IP still gets in
+// while strangers are locked out. Reading a balance with an API token never
+// spends the login budget. Each case runs against Redis and memory.
+func TestLoginThrottleCountsFailuresAndSparesKnownIPs(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	previousEnable := common.CriticalRateLimitEnable
 	common.CriticalRateLimitEnable = true
 	t.Cleanup(func() { common.CriticalRateLimitEnable = previousEnable })
-	t.Setenv("LOGIN_ACCOUNT_RATE_LIMIT", "3")
-	t.Setenv("LOGIN_IP_RATE_LIMIT", "8")
+	t.Setenv("LOGIN_ACCOUNT_FAIL_LIMIT", "3")
+	t.Setenv("LOGIN_IP_FAIL_LIMIT", "8")
 	t.Setenv("TOKEN_READ_RATE_LIMIT", "5")
 
 	for _, backend := range []string{"redis", "memory"} {
@@ -324,28 +325,32 @@ func TestLoginAndTokenReadUseSeparateBuckets(t *testing.T) {
 				t.Cleanup(func() { common.RedisEnabled = previous })
 			}
 			// Distinct addresses and accounts per backend keep the shared
-			// in-memory limiter from carrying counts between subtests.
-			ip := func(n int) string {
-				return fmt.Sprintf("198.51.100.%d:1000", n+map[string]int{"redis": 0, "memory": 100}[backend])
-			}
+			// in-memory state from carrying counts between subtests.
+			offset := map[string]int{"redis": 0, "memory": 100}[backend]
+			ip := func(n int) string { return fmt.Sprintf("198.51.100.%d:1000", n+offset) }
 			account := func(name string) string { return backend + "-" + name }
-
 			router := gin.New()
 			require.NoError(t, router.SetTrustedProxies(nil))
-			var seenUsername string
+			// The fake handler accepts password "right" and, like the real
+			// one, notes the success under the stored username.
 			router.POST("/login", LoginRateLimit(), func(c *gin.Context) {
 				var body struct {
 					Username string `json:"username"`
+					Password string `json:"password"`
 				}
 				require.NoError(t, common.DecodeJson(c.Request.Body, &body))
-				seenUsername = body.Username
-				c.Status(http.StatusNoContent)
+				if body.Password == "right" {
+					NoteLoginSucceeded(c, body.Username, "")
+				}
+				c.Status(http.StatusOK)
 			})
-			router.POST("/login/2fa", LoginRateLimit(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
 			router.GET("/usage", func(c *gin.Context) {
 				c.Set("token_id", 7)
 				c.Next()
 			}, TokenReadRateLimit(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+			login := func(addr, username, password string) int {
+				return performLoginRequest(router, "/login", addr, fmt.Sprintf(`{"username":%q,"password":%q}`, username, password)).Code
+			}
 
 			// Reading the balance up to the token limit leaves login untouched.
 			for range 5 {
@@ -353,35 +358,31 @@ func TestLoginAndTokenReadUseSeparateBuckets(t *testing.T) {
 			}
 			assert.Equal(t, http.StatusTooManyRequests, performRateLimitRequest(router, "/usage", ip(1)).Code)
 
-			// The handler still reads the body after the limiter.
-			body := `{"username":"` + account("Alice") + `","password":"x"}`
-			assert.Equal(t, http.StatusNoContent, performLoginRequest(router, "/login", ip(1), body).Code)
-			assert.Equal(t, account("Alice"), seenUsername)
-
-			// Same account from other IPs, case-insensitive: the account budget (3) runs out.
-			lower := `{"username":"` + strings.ToLower(account("Alice")) + `"}`
-			assert.Equal(t, http.StatusNoContent, performLoginRequest(router, "/login", ip(2), lower).Code)
-			assert.Equal(t, http.StatusNoContent, performLoginRequest(router, "/login", ip(3), body).Code)
-			limited := performLoginRequest(router, "/login", ip(4), body)
+			alice := account("alice")
+			// Successful logins never count: many in a row all pass.
+			for range 5 {
+				assert.Equal(t, http.StatusOK, login(ip(1), alice, "right"))
+			}
+			// A stranger fails 3 times (mixed case is the same account) and
+			// locks the account for unknown IPs only.
+			assert.Equal(t, http.StatusOK, login(ip(2), strings.ToUpper(alice), "wrong"))
+			assert.Equal(t, http.StatusOK, login(ip(2), alice, "wrong"))
+			assert.Equal(t, http.StatusOK, login(ip(3), alice, "wrong"))
+			limited := performLoginRequest(router, "/login", ip(3), `{"username":"`+alice+`","password":"right"}`)
 			assert.Equal(t, http.StatusTooManyRequests, limited.Code)
 			assert.NotEmpty(t, limited.Header().Get("Retry-After"))
+			// Alice's own IP still gets in, and her success clears the count.
+			assert.Equal(t, http.StatusOK, login(ip(1), alice, "right"))
+			assert.Equal(t, http.StatusOK, login(ip(3), alice, "wrong"))
 
-			// Other accounts on the same IP are not blocked by Alice's budget.
-			for _, name := range []string{"bob", "carol", "dave"} {
-				assert.Equal(t, http.StatusNoContent, performLoginRequest(router, "/login", ip(1), `{"username":"`+account(name)+`"}`).Code)
-			}
-			// The second step is counted per flow token.
-			for range 3 {
-				assert.Equal(t, http.StatusNoContent, performLoginRequest(router, "/login/2fa", ip(5), `{"flow_token":"`+account("flow")+`","code":"1"}`).Code)
-			}
-			assert.Equal(t, http.StatusTooManyRequests, performLoginRequest(router, "/login/2fa", ip(6), `{"flow_token":"`+account("flow")+`","code":"1"}`).Code)
+			// Other accounts on the stranger's IP are not blocked by Alice's lock.
+			assert.Equal(t, http.StatusOK, login(ip(2), account("bob"), "right"))
 
-			// The IP backstop (8) stops one IP spraying many accounts:
-			// ip(1) has used 4 so far, so four more pass and the fifth is refused.
-			for n := range 4 {
-				assert.Equal(t, http.StatusNoContent, performLoginRequest(router, "/login", ip(1), fmt.Sprintf(`{"username":"%s-%d"}`, account("spray"), n)).Code)
+			// The IP backstop (8 failures) stops one IP spraying many accounts.
+			for n := range 8 {
+				assert.Equal(t, http.StatusOK, login(ip(4), fmt.Sprintf("%s-%d", account("spray"), n), "wrong"))
 			}
-			assert.Equal(t, http.StatusTooManyRequests, performLoginRequest(router, "/login", ip(1), `{"username":"`+account("fresh")+`"}`).Code)
+			assert.Equal(t, http.StatusTooManyRequests, login(ip(4), account("fresh"), "right"))
 		})
 	}
 }

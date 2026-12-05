@@ -142,8 +142,8 @@ func testSessionRenewalRateLimits(t *testing.T, redisEnabled bool) {
 	forged := sessions[0].Session.SID + "." + strings.Repeat("x", 43)
 	require.Equal(t, http.StatusUnauthorized, send(refreshPath, sharedIP, forged, "", 0).Code)
 
-	// Renewal traffic leaves the login IP bucket (100 attempts) available.
-	for range 100 {
+	// Renewal traffic leaves the login IP failure budget (200) available.
+	for range 200 {
 		require.NotEqual(t, http.StatusTooManyRequests, send(loginPath, sharedIP, "", "", 0).Code)
 	}
 	require.Equal(t, http.StatusTooManyRequests, send(loginPath, sharedIP, "", "", 0).Code)

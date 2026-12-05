@@ -154,6 +154,7 @@ func setupLogin(user *model.User, migration *service.LegacyGitHubMigration, c *g
 		return
 	}
 	if challenge != nil {
+		middleware.NoteLoginCredentialAccepted(c)
 		setAuthNoStore(c)
 		common.ApiSuccess(c, challenge)
 		return
@@ -197,6 +198,7 @@ func setupLoginAtAuthVersion(user *model.User, expectedAuthVersion int64, c *gin
 
 func writeLoginResponse(c *gin.Context, user *model.User, bundle *service.AuthBundle) {
 	c.Set("login_method", bundle.Session.LoginMethod)
+	middleware.NoteLoginSucceeded(c, user.Username, user.Email)
 	model.UpdateUserLastLoginAt(user.Id)
 	service.WriteRefreshCookie(c, bundle.RefreshToken)
 	setAuthNoStore(c)

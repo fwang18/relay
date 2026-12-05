@@ -1,14 +1,9 @@
 package middleware
 
 import (
-	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/gin-gonic/gin"
@@ -19,9 +14,8 @@ import (
 // behind the same IP. Each bucket has its own mark.
 const (
 	tokenReadMark    = "TR"
-	loginIPMark      = "LI"
-	loginAccountMark = "LA"
 	publicReadMark   = "PR"
+	passkeyBeginMark = "PB"
 )
 
 func redisSubjectRateLimitKey(mark string, subject string) string {
@@ -39,11 +33,6 @@ func takeSubject(c *gin.Context, maxRequestNum int, duration int64, mark string,
 	if !inMemoryRateLimiter.Request(mark+":"+subject, maxRequestNum, duration) {
 		writeRateLimited(c, duration)
 	}
-}
-
-func hashedSubject(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:16])
 }
 
 // TokenReadRateLimit limits read-only token endpoints per token (default 120
@@ -78,53 +67,14 @@ func PublicReadRateLimit() gin.HandlerFunc {
 	}
 }
 
-// LoginRateLimit throttles login attempts per account (strict) with a wider
-// per-IP backstop, following the OWASP Authentication Cheat Sheet. The account
-// is the lower-cased username for a password login, or the flow token for the
-// second step of a login. Run it after AnonymousRequestBodyLimit so the body
-// it reads is bounded; it restores the body for the handler.
-func LoginRateLimit() gin.HandlerFunc {
+// PasskeyBeginRateLimit limits starting a passkey login per IP. Starting one
+// checks no credential, so it stays out of the login failure counts.
+func PasskeyBeginRateLimit() gin.HandlerFunc {
 	if !common.CriticalRateLimitEnable {
 		return defNext
 	}
-	ipLimit := common.GetEnvOrDefault("LOGIN_IP_RATE_LIMIT", 100)
-	accountLimit := common.GetEnvOrDefault("LOGIN_ACCOUNT_RATE_LIMIT", common.CriticalRateLimitNum)
-	duration := common.CriticalRateLimitDuration
+	limit := common.GetEnvOrDefault("LOGIN_IP_FAIL_LIMIT", 200)
 	return func(c *gin.Context) {
-		takeSubject(c, ipLimit, duration, loginIPMark, "ip:"+c.ClientIP())
-		if c.IsAborted() {
-			return
-		}
-		account := loginAccountSubject(c)
-		if account == "" {
-			return
-		}
-		takeSubject(c, accountLimit, duration, loginAccountMark, account)
+		takeSubject(c, limit, common.CriticalRateLimitDuration, passkeyBeginMark, "ip:"+c.ClientIP())
 	}
-}
-
-func loginAccountSubject(c *gin.Context) string {
-	if c.Request.Body == nil {
-		return ""
-	}
-	body, err := io.ReadAll(c.Request.Body)
-	_ = c.Request.Body.Close()
-	c.Request.Body = io.NopCloser(bytes.NewReader(body))
-	if err != nil || len(body) == 0 {
-		return ""
-	}
-	var request struct {
-		Username  string `json:"username"`
-		FlowToken string `json:"flow_token"`
-	}
-	if common.Unmarshal(body, &request) != nil {
-		return ""
-	}
-	if username := strings.ToLower(strings.TrimSpace(request.Username)); username != "" {
-		return "user:" + hashedSubject(username)
-	}
-	if flowToken := strings.TrimSpace(request.FlowToken); flowToken != "" {
-		return "flow:" + hashedSubject(flowToken)
-	}
-	return ""
 }
