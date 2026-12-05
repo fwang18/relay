@@ -120,6 +120,10 @@ func SyncChannelCache(frequency int) {
 	}
 }
 
+// ChannelSpeedFactors, when set, returns a weight multiplier for each channel
+// id serving the model (nil keeps the configured weights).
+var ChannelSpeedFactors func(modelName string, channelIDs []int) []float64
+
 func GetRandomSatisfiedChannel(
 	group string,
 	model string,
@@ -205,15 +209,32 @@ func GetRandomSatisfiedChannel(
 		smoothingFactor = 100
 	}
 
-	// Calculate the total weight of all channels up to endIdx
-	totalWeight := sumWeight * smoothingFactor
+	// Speed routing scales each channel's weight down when it is measurably
+	// slower than the fastest candidate for this model.
+	var speedFactors []float64
+	if ChannelSpeedFactors != nil {
+		ids := make([]int, len(targetChannels))
+		for i, channel := range targetChannels {
+			ids[i] = channel.Id
+		}
+		speedFactors = ChannelSpeedFactors(model, ids)
+	}
+	weights := make([]float64, len(targetChannels))
+	totalWeight := 0.0
+	for i, channel := range targetChannels {
+		weights[i] = float64(channel.GetWeight()*smoothingFactor + smoothingAdjustment)
+		if len(speedFactors) == len(targetChannels) {
+			weights[i] *= speedFactors[i]
+		}
+		totalWeight += weights[i]
+	}
 
 	// Generate a random value in the range [0, totalWeight)
-	randomWeight := rand.Intn(totalWeight)
+	randomWeight := rand.Float64() * totalWeight
 
 	// Find a channel based on its weight
-	for _, channel := range targetChannels {
-		randomWeight -= channel.GetWeight()*smoothingFactor + smoothingAdjustment
+	for i, channel := range targetChannels {
+		randomWeight -= weights[i]
 		if randomWeight < 0 {
 			return channel, nil
 		}

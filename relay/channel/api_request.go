@@ -555,7 +555,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 			policy.String())
 	}
 
-	firstResponseTimeout := service.FirstResponseTimeout(c)
+	firstResponseTimeout := service.AttemptFirstResponseTimeout(c, info)
 	if info.IsStream {
 		helper.SetEventStreamHeaders(c)
 		// 处理流式请求的 ping 保活
