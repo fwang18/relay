@@ -22,7 +22,7 @@ func abortWithOpenAiMessage(c *gin.Context, statusCode int, message string, code
 	fault := common.BanlvFaultOf(statusCode, codeStr, "new_api_error", message, false)
 	claudePath := strings.HasPrefix(c.Request.URL.Path, "/v1/messages")
 	_, preparedPluginRoute := c.Get(pluginruntime.ContextKeyRouteRequest)
-	banlv := strings.HasPrefix(c.GetString("token_name"), "办侣-") || c.GetHeader("X-Banlv-Run-Id") != ""
+	banlv := common.IsBanlvClient(c)
 	view, viewStatus := fault, statusCode
 	if banlv {
 		viewStatus = fault.Status

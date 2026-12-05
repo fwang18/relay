@@ -109,10 +109,13 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
 			upstream := newAPIError.GetErrorType() != types.ErrorTypeNewAPIError
 			fault := common.BanlvFaultOf(newAPIError.StatusCode, string(newAPIError.GetErrorCode()), string(newAPIError.GetErrorType()), newAPIError.Error(), upstream)
-			banlvClient := strings.HasPrefix(c.GetString("token_name"), "办侣-") || model.BanlvRunID(c) != ""
+			banlvClient := common.IsBanlvClient(c) || model.BanlvRunID(c) != ""
 			statusCode := newAPIError.StatusCode
 			if banlvClient {
 				statusCode = fault.Status
+				// The relay's answer is final: it already tried its channels.
+				fault.Retry = false
+				fault.Attempts = service.RequestPolicy(c).Attempts
 			} else {
 				fault = fault.ForDirectClient(relayFormat == types.RelayFormatClaude, upstream, service.UpstreamErrorFieldsOf(newAPIError))
 				statusCode = fault.Status
@@ -365,7 +368,7 @@ func CountClaudeTokens(c *gin.Context) {
 		fault := common.BanlvFaultOf(http.StatusInternalServerError, "count_token_failed", "new_api_error", err.Error(), false)
 		c.Header("x-should-retry", "true")
 		statusCode := http.StatusInternalServerError
-		if strings.HasPrefix(c.GetString("token_name"), "办侣-") || model.BanlvRunID(c) != "" {
+		if common.IsBanlvClient(c) || model.BanlvRunID(c) != "" {
 			statusCode = fault.Status
 		} else {
 			fault = fault.ForDirectClient(true, false, common.UpstreamErrorFields{Status: statusCode})

@@ -3,11 +3,13 @@ package common
 import (
 	"bufio"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -275,4 +277,44 @@ func TestUpstreamErrorSamplesMatchReference(t *testing.T) {
 	}
 	require.NoError(t, scanner.Err())
 	assert.Equal(t, 60, count)
+}
+
+// Protocol v2 (docs/故障码.md §0.3): every Banlv error object carries what the
+// client shows, in both shells; direct clients never see these fields.
+func TestBanlvFaultProtocolFields(t *testing.T) {
+	for _, tc := range []struct {
+		code      string
+		retryable bool
+		action    string
+	}{
+		{"BL-1001", false, "topUp"},
+		{"BL-1102", false, "signIn"},
+		{"BL-1202", true, "switchModel"},
+		{"BL-1303", true, "none"},
+		{"BL-1310", false, "newThread"},
+		{"BL-1404", false, "editAttachment"},
+		{"BL-1999", true, "none"},
+	} {
+		fault := BanlvFaultOf(0, tc.code, "", "", false)
+		fault.Attempts = 3
+		for _, object := range []map[string]any{fault.ClaudeError("rid"), fault.OpenAIError("rid"), fault.ResponseError("rid")} {
+			assert.Equal(t, tc.retryable, object["retryable"], tc.code)
+			assert.Equal(t, tc.action, object["user_action"], tc.code)
+			assert.Equal(t, 3, object["attempts"], tc.code)
+		}
+	}
+	direct := BanlvFaultOf(503, "BL-1303", "", "", false).ForDirectClient(true, false, UpstreamErrorFields{Status: 503})
+	assert.NotContains(t, direct.ClaudeError("rid"), "user_action")
+}
+
+func TestIsBanlvClientByProtocolHeader(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/messages", nil)
+	c.Set("token_name", "any-name")
+	assert.False(t, IsBanlvClient(c))
+	c.Request.Header.Set("X-Client-Error-Protocol", BanlvErrorProtocol)
+	assert.True(t, IsBanlvClient(c))
+	c.Request.Header.Del("X-Client-Error-Protocol")
+	c.Set("token_name", "办侣-mac")
+	assert.True(t, IsBanlvClient(c), "pre-protocol app versions")
 }

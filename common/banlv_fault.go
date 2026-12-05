@@ -19,6 +19,49 @@ type BanlvFault struct {
 	// ForDirectClient. An empty Style is the Banlv fault-code contract.
 	OpenAIType string
 	Style      string
+	// Attempts is how many channels this request tried; 0 leaves it out.
+	Attempts int
+}
+
+// banlvUserActions is the button each code asks for (protocol v2, docs/故障码.md §0.3).
+var banlvUserActions = map[string]string{
+	"BL-1001": "topUp", "BL-1003": "topUp",
+	"BL-1002": "signIn", "BL-1101": "signIn", "BL-1102": "signIn", "BL-1104": "signIn",
+	"BL-1103": "contact",
+	"BL-1201": "switchModel", "BL-1202": "switchModel", "BL-1203": "switchModel", "BL-1403": "switchModel",
+	"BL-1310": "newThread", "BL-1401": "newThread",
+	"BL-1402": "editContent",
+	"BL-1404": "editAttachment",
+}
+
+// UserAction is the protocol v2 user_action of the fault.
+func (f BanlvFault) UserAction() string {
+	if action, ok := banlvUserActions[f.Code]; ok {
+		return action
+	}
+	return "none"
+}
+
+// Retryable reports whether pressing retry can help: the relay has already
+// tried its channels, so this is never a request for automatic retries.
+func (f BanlvFault) Retryable() bool {
+	switch f.Code {
+	case "BL-1105", "BL-1202", "BL-1901", "BL-1999":
+		return true
+	case "BL-1310":
+		return false
+	}
+	return strings.HasPrefix(f.Code, "BL-13")
+}
+
+// protocolFields adds the protocol v2 fields to a Banlv error object.
+func (f BanlvFault) protocolFields(fields map[string]any) map[string]any {
+	fields["retryable"] = f.Retryable()
+	fields["user_action"] = f.UserAction()
+	if f.Attempts > 0 {
+		fields["attempts"] = f.Attempts
+	}
+	return fields
 }
 
 func (f BanlvFault) direct() bool {
@@ -234,14 +277,14 @@ func (f BanlvFault) OpenAIError(requestID string) map[string]any {
 		}
 		return map[string]any{"message": f.Message, "type": f.OpenAIType, "param": nil, "code": code}
 	}
-	return map[string]any{"message": f.PublicMessage(requestID, false), "type": "banlv_error", "code": f.OpenAICode,
-		"param": nil, "banlv_code": f.Code, "request_id": requestID}
+	return f.protocolFields(map[string]any{"message": f.PublicMessage(requestID, false), "type": "banlv_error", "code": f.OpenAICode,
+		"param": nil, "banlv_code": f.Code, "request_id": requestID})
 }
 
 func (f BanlvFault) ClaudeError(requestID string) map[string]any {
 	if f.direct() {
 		return map[string]any{"type": f.ClaudeType, "message": f.Message}
 	}
-	return map[string]any{"type": f.ClaudeType, "message": f.PublicMessage(requestID, true),
-		"banlv_code": f.Code, "request_id": requestID}
+	return f.protocolFields(map[string]any{"type": f.ClaudeType, "message": f.PublicMessage(requestID, true),
+		"banlv_code": f.Code, "request_id": requestID})
 }

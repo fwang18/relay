@@ -18,11 +18,20 @@ const (
 
 // IsBanlvClient reports whether the request comes from the Banlv app, which
 // renders its own text from fault codes.
+// BanlvErrorProtocol is the X-Client-Error-Protocol value of a client that
+// asks for the fault-code errors of docs/故障码.md §0.
+const BanlvErrorProtocol = "banlv-2"
+
 func IsBanlvClient(c *gin.Context) bool {
 	if c == nil {
 		return false
 	}
-	return strings.HasPrefix(c.GetString("token_name"), "办侣-") || (c.Request != nil && c.GetHeader("X-Banlv-Run-Id") != "")
+	if c.Request != nil && (c.GetHeader("X-Client-Error-Protocol") == BanlvErrorProtocol || c.GetHeader("X-Banlv-Run-Id") != "") {
+		return true
+	}
+	// Banlv versions from before the protocol header are recognized by their
+	// token name until they have been replaced.
+	return strings.HasPrefix(c.GetString("token_name"), "办侣-")
 }
 
 // PublicRequestID is the request id a direct client sees, in the vendors'
@@ -181,8 +190,8 @@ func (f BanlvFault) ResponseError(requestID string) map[string]any {
 	if f.Style != "" && f.Style != ErrorStyleBanlv {
 		return map[string]any{"code": f.OpenAICode, "message": f.Message}
 	}
-	return map[string]any{"code": f.OpenAICode, "message": f.PublicMessage(requestID, false),
-		"banlv_code": f.Code, "request_id": requestID}
+	return f.protocolFields(map[string]any{"code": f.OpenAICode, "message": f.PublicMessage(requestID, false),
+		"banlv_code": f.Code, "request_id": requestID})
 }
 
 // ApplyClientRequestIDHeaders gives a direct client the request id in the
