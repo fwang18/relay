@@ -348,7 +348,15 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 			preferred, err := model.CacheGetChannel(preferredChannelID)
 			affinitySatisfied := false
 			// A strict session stays on its channel even while it cools down.
-			cooling := RequestPolicy(c).SessionMode != "strict" && isChannelCoolingDown(preferredChannelID, time.Now())
+			now := time.Now()
+			cooling := false
+			if RequestPolicy(c).SessionMode != "strict" {
+				avoided := isChannelAvoided(preferredChannelID, modelName, now)
+				cooling = avoided || isChannelCoolingDown(preferredChannelID, now)
+				if avoided {
+					RequestPolicy(c).AddEvent(PolicyEvent{ChannelID: preferredChannelID, Decision: PolicyDecision{Action: "note", Reason: "session_left_recent_upstream_failure", Source: "system"}})
+				}
+			}
 			if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled && !cooling {
 				affinitySatisfied, _ = model.ChannelSatisfiesFilters(preferred, modelName, constraints.Filters)
 			}

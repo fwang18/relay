@@ -287,6 +287,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if newAPIError == nil {
 			service.NoteChannelOutcome(channel.Id, false, time.Now())
 			service.MarkRequestPolicySuccess(c, relayInfo.StreamStatus)
+			// A stream that failed after output keeps the avoid mark its
+			// error frame set.
+			if service.RequestPolicy(c).Successful {
+				service.NoteChannelModelOutcome(channel.Id, retryParam.ModelName, nil, time.Now())
+			}
 			relayInfo.LastError = nil
 			return
 		}
@@ -295,6 +300,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		relayInfo.LastError = newAPIError
 		if c.Request.Context().Err() == nil {
 			service.NoteChannelOutcome(channel.Id, service.IsChannelUnreachableError(newAPIError), time.Now())
+			service.NoteChannelModelOutcome(channel.Id, retryParam.ModelName, newAPIError, time.Now())
 		}
 
 		// A content moderation rejection is not a channel health sample.

@@ -270,5 +270,25 @@ func RecordStreamErrorLog(c *gin.Context, relayInfo *relaycommon.RelayInfo, fiel
 	}
 	err := types.WithOpenAIError(openAIError, status)
 	err.UpstreamBody = fields.Body
-	RecordRelayErrorLog(c, common.GetContextKeyInt(c, constant.ContextKeyChannelId), err, relayInfo)
+	channelID := common.GetContextKeyInt(c, constant.ContextKeyChannelId)
+	RecordRelayErrorLog(c, channelID, err, relayInfo)
+	if IsStreamOverloadError(fields) {
+		NoteChannelModelOutcome(channelID, common.GetContextKeyString(c, constant.ContextKeyOriginalModel), err, time.Now())
+	}
+}
+
+// IsStreamOverloadError reports an error frame inside a stream that says the
+// upstream is overloaded, rate limited or failing on its side. Stream errors
+// carry no HTTP status of their own, so the type, code and message decide.
+func IsStreamOverloadError(fields common.UpstreamErrorFields) bool {
+	if fields.Status == http.StatusTooManyRequests || fields.Status >= 500 {
+		return true
+	}
+	text := strings.ToLower(fields.Type + " " + fields.Code + " " + fields.Message)
+	for _, marker := range []string{"overload", "server_error", "api_error", "rate_limit", "capacity", "unavailable", "internal"} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
 }
