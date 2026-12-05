@@ -623,6 +623,7 @@ func GetPreferredChannelByAffinity(c *gin.Context, modelName string, usingGroup 
 			return 0, false
 		}
 		if found {
+			c.Set(affinityBoundChannelKey, channelID)
 			return channelID, true
 		}
 		return 0, false

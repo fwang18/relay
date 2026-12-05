@@ -293,6 +293,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		relayInfo.PerformanceBusinessRejection = service.IsModerationBlock(newAPIError)
 		decision, decided := service.ModerationRetryDecision(c, channel.Id, newAPIError, common.RetryTimes-retryParam.GetRetry())
 		if !decided {
+			decision, decided = service.ReasoningStateRetryDecision(c, newAPIError, common.RetryTimes-retryParam.GetRetry())
+		}
+		if !decided {
 			decision, decided = service.FirstResponseRetryDecision(c, newAPIError, min(common.RetryTimes, 2)-attempts+1)
 		}
 		if !decided {
@@ -304,7 +307,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if decision.Action != "retry" {
 			break
 		}
-		if firstResponseRecovery {
+		if firstResponseRecovery && decision.Source != "reasoning_state" {
 			service.ExcludeFailedFirstResponseChannel(c, channel.Id)
 		}
 	}

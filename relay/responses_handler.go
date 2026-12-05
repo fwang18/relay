@@ -46,6 +46,15 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		)
 	}
 
+	if service.ShouldStripReasoningState(c, c.GetInt("channel_id")) {
+		if input, stripped := service.StripResponsesReasoning(responsesReq.Input); stripped {
+			withoutReasoning := *responsesReq
+			withoutReasoning.Input = input
+			responsesReq = &withoutReasoning
+			service.NoteReasoningStateStripped(c, c.GetInt("channel_id"))
+		}
+	}
+
 	adaptor, requestBody, closer, apiErr := PrepareResponsesRequest(c, info, responsesReq)
 	if apiErr != nil {
 		return apiErr
