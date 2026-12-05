@@ -47,6 +47,7 @@ type OutputCap struct {
 	sent         int
 	received     int
 	truncated    bool
+	bodyCut      bool
 	promptTokens int
 
 	// chat completions stream
@@ -136,6 +137,18 @@ func (o *OutputCap) Truncated() bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.truncated
+}
+
+// CutAtLimit reports whether the answer, streamed or not, was cut at the
+// client's limit. Unlike Truncated it includes a non-stream body cut, which
+// keeps upstream's billing; it only feeds the consume log.
+func (o *OutputCap) CutAtLimit() bool {
+	if o == nil {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.truncated || o.bodyCut
 }
 
 // SettleUsage returns the usage to bill when the answer was cut: input as
@@ -544,6 +557,7 @@ func (o *OutputCap) Body(data []byte) []byte {
 	// and billing stay as upstream reported them; only the text is cut.
 	model, _ := body["model"].(string)
 	logger.LogInfo(nil, common.LogText("output cut at the client limit: model=%s limit=%d", model, o.limit))
+	o.bodyCut = true
 	return payload
 }
 

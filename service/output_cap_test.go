@@ -164,9 +164,11 @@ func TestOutputCapBodies(t *testing.T) {
 				"the whole body was generated and billed upstream, so usage stays upstream's")
 			_, cut := o.SettleUsage(&dto.Usage{PromptTokens: 10, CompletionTokens: 40})
 			assert.False(t, cut, "a cut body is billed as upstream reported it")
+			assert.True(t, o.CutAtLimit(), "the consume log still records the cut")
 
 			roomy := newTestCap(tc.format, 1000)
 			assert.Equal(t, tc.body, string(roomy.Body([]byte(tc.body))))
+			assert.False(t, roomy.CutAtLimit())
 		})
 	}
 	claude := string(newTestCap(types.RelayFormatClaude, 12).Body([]byte(cases[1].body)))
