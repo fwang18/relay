@@ -93,8 +93,13 @@ func DecideRelayRetry(c *gin.Context, err *types.NewAPIError, retryTimes int) Po
 	if code < 100 || code > 599 {
 		return PolicyDecision{Action: "retry", Reason: "unrecognized_status", Source: "system"}
 	}
-	if operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) || operation_setting.IsAlwaysSkipRetryStatusCode(code) {
+	if operation_setting.IsAlwaysSkipRetryCode(err.GetErrorCode()) {
 		return PolicyDecision{Action: "stop", Reason: "system_retry_exclusion", Source: "system"}
+	}
+	// A timeout status (408/504/524) may arrive after part of the answer;
+	// only a response that has not started can go to another channel.
+	if c.Writer.Written() {
+		return PolicyDecision{Action: "stop", Reason: "output_already_sent", Source: "system"}
 	}
 	if operation_setting.ShouldRetryByStatusCode(code) {
 		return PolicyDecision{Action: "retry", Reason: "retry_status_matched", Source: "global"}
