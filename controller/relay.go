@@ -202,6 +202,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}()
 
 	firstResponseRecovery := service.ConfigureFirstResponse(c, relayInfo)
+	service.NoteIdempotencyKeyRepeat(c, relayInfo.UserId, time.Now())
 	generalSettings := operation_setting.GetGeneralSetting()
 	var stopKeepAlive func()
 	if relayFormat == types.RelayFormatClaude && relayInfo.IsStream && generalSettings.PingIntervalEnabled {

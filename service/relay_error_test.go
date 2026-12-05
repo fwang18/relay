@@ -386,3 +386,21 @@ func TestUpstreamResponseCopiesOnlyVendorHeaders(t *testing.T) {
 	}
 	require.Equal(t, "upstream-oneapi", c.GetString(common.UpstreamRequestIdKey))
 }
+
+func TestNoteIdempotencyKeyRepeat(t *testing.T) {
+	newContext := func(key string) *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		c.Request.Header.Set("Idempotency-Key", key)
+		return c
+	}
+	now := time.Now()
+	assert.False(t, NoteIdempotencyKeyRepeat(newContext("k-1"), 7, now))
+	repeat := newContext("k-1")
+	assert.True(t, NoteIdempotencyKeyRepeat(repeat, 7, now.Add(time.Minute)))
+	require.Len(t, RequestPolicy(repeat).Events(), 1)
+	assert.Equal(t, "idempotency_key_repeat", RequestPolicy(repeat).Events()[0].Decision.Reason)
+	assert.False(t, NoteIdempotencyKeyRepeat(newContext("k-1"), 8, now), "another user")
+	assert.False(t, NoteIdempotencyKeyRepeat(newContext("k-1"), 7, now.Add(13*time.Minute)), "outside the window")
+	assert.False(t, NoteIdempotencyKeyRepeat(newContext(""), 7, now))
+}
