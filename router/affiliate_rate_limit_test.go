@@ -50,11 +50,12 @@ func TestAffiliatePublicRoutesHaveTheirOwnRateLimit(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, status(http.MethodGet, "/api/affiliate/guess", visitor))
 	// 推广接口刷满后，同一 IP 仍能注册/登录
 	assert.NotEqual(t, http.StatusTooManyRequests, status(http.MethodPost, "/api/user/login", visitor))
-	assert.Equal(t, http.StatusTooManyRequests, status(http.MethodPost, "/api/user/register", visitor))
+	assert.NotEqual(t, http.StatusTooManyRequests, status(http.MethodPost, "/api/user/register", visitor))
 
-	// 反过来：注册/登录额度用完，不影响邀请页
+	// 反过来：注册额度用完，不影响邀请页；登录有自己的一档，也不受影响
 	const other = "203.0.113.72"
-	assert.NotEqual(t, http.StatusTooManyRequests, status(http.MethodPost, "/api/user/login", other))
-	assert.Equal(t, http.StatusTooManyRequests, status(http.MethodPost, "/api/user/login", other))
+	assert.NotEqual(t, http.StatusTooManyRequests, status(http.MethodPost, "/api/user/register", other))
+	assert.Equal(t, http.StatusTooManyRequests, status(http.MethodPost, "/api/user/register", other))
 	assert.NotEqual(t, http.StatusTooManyRequests, status(http.MethodPost, "/api/affiliate/download", other))
+	assert.NotEqual(t, http.StatusTooManyRequests, status(http.MethodPost, "/api/user/login", other))
 }

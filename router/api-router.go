@@ -34,7 +34,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/affiliate/guess", middleware.AffPublicRateLimit(), controller.GetAffDownloadGuess)
 		apiRouter.POST("/affiliate/download", middleware.AffPublicRateLimit(), anonymousRequestBodyLimit, controller.RecordAffDownload)
 		apiRouter.GET("/uptime/status", controller.GetUptimeKumaStatus)
-		apiRouter.GET("/public/stats", middleware.CriticalRateLimit(), controller.GetPublicStats)
+		apiRouter.GET("/public/stats", middleware.PublicReadRateLimit(), controller.GetPublicStats)
 		apiRouter.GET("/models", middleware.UserAuth(), controller.DashboardListModels)
 		apiRouter.GET("/banlv/run/:run_id/refund", middleware.DisableCache(), middleware.TokenAuthReadOnly(), controller.GetBanlvRunRefund)
 		apiRouter.POST("/banlv/task-record/upload-url", middleware.UserAuth(), middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("banlv-task-record-upload"), middleware.DisableCache(), controller.SignBanlvTaskRecordUpload)
@@ -70,7 +70,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/oauth/telegram/bind/:flow_token", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.TelegramLegacyAuth)
 		// Standard OAuth providers (GitHub, Discord, OIDC, LinuxDO, Telegram) - unified route
 		apiRouter.GET("/oauth/:provider", middleware.CriticalRateLimit(), middleware.DisableCache(), middleware.TryUserAuth(), controller.HandleOAuth)
-		apiRouter.GET("/ratio_config", middleware.CriticalRateLimit(), controller.GetRatioConfig)
+		apiRouter.GET("/ratio_config", middleware.PublicReadRateLimit(), controller.GetRatioConfig)
 
 		apiRouter.POST("/stripe/webhook", anonymousRequestBodyLimit, controller.StripeWebhook)
 		apiRouter.POST("/creem/webhook", anonymousRequestBodyLimit, controller.CreemWebhook)
@@ -86,18 +86,19 @@ func SetApiRouter(router *gin.Engine) {
 		userRoute := apiRouter.Group("/user")
 		{
 			sessionRenewalIPLimit := middleware.SessionRenewalIPRateLimit()
+			loginRateLimit := middleware.LoginRateLimit()
 			userRoute.POST("/auth/refresh", middleware.SessionCookieOriginGuard(), middleware.DisableCache(), sessionRenewalIPLimit, controller.RefreshAuth)
 			userRoute.POST("/gateway-ticket", middleware.DisableCache(), sessionRenewalIPLimit, middleware.UserAuth(), controller.IssueBanlvGatewayTicket)
 			userRoute.POST("/auth/logout", middleware.SessionCookieOriginGuard(), middleware.CriticalRateLimit(), middleware.DisableCache(), controller.AuthLogout)
 			userRoute.POST("/register", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, middleware.TurnstileCheck(), controller.Register)
 			userRoute.GET("/login/encryption-key", middleware.DisableCache(), controller.GetPasswordEncryptionKey)
-			userRoute.POST("/login", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, middleware.TurnstileCheck(), controller.Login)
-			userRoute.POST("/login/2fa", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.Verify2FALogin)
-			userRoute.POST("/login/verify", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.VerifyLogin)
-			userRoute.POST("/login/passkey/begin", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.LoginPasskeyBegin)
-			userRoute.POST("/login/passkey/finish", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.LoginPasskeyFinish)
-			userRoute.POST("/passkey/login/begin", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.PasskeyLoginBegin)
-			userRoute.POST("/passkey/login/finish", middleware.CriticalRateLimit(), middleware.DisableCache(), anonymousRequestBodyLimit, controller.PasskeyLoginFinish)
+			userRoute.POST("/login", middleware.DisableCache(), anonymousRequestBodyLimit, loginRateLimit, middleware.TurnstileCheck(), controller.Login)
+			userRoute.POST("/login/2fa", middleware.DisableCache(), anonymousRequestBodyLimit, loginRateLimit, controller.Verify2FALogin)
+			userRoute.POST("/login/verify", middleware.DisableCache(), anonymousRequestBodyLimit, loginRateLimit, controller.VerifyLogin)
+			userRoute.POST("/login/passkey/begin", middleware.DisableCache(), anonymousRequestBodyLimit, loginRateLimit, controller.LoginPasskeyBegin)
+			userRoute.POST("/login/passkey/finish", middleware.DisableCache(), anonymousRequestBodyLimit, loginRateLimit, controller.LoginPasskeyFinish)
+			userRoute.POST("/passkey/login/begin", middleware.DisableCache(), anonymousRequestBodyLimit, loginRateLimit, controller.PasskeyLoginBegin)
+			userRoute.POST("/passkey/login/finish", middleware.DisableCache(), anonymousRequestBodyLimit, loginRateLimit, controller.PasskeyLoginFinish)
 			//userRoute.POST("/tokenlog", middleware.CriticalRateLimit(), controller.TokenLog)
 			userRoute.POST("/epay/notify", anonymousRequestBodyLimit, controller.EpayNotify)
 			userRoute.GET("/epay/notify", controller.EpayNotify)
@@ -335,10 +336,10 @@ func SetApiRouter(router *gin.Engine) {
 		}
 
 		usageRoute := apiRouter.Group("/usage")
-		usageRoute.Use(middleware.CORS(), middleware.CriticalRateLimit())
+		usageRoute.Use(middleware.CORS())
 		{
 			tokenUsageRoute := usageRoute.Group("/token")
-			tokenUsageRoute.Use(middleware.TokenAuthReadOnly())
+			tokenUsageRoute.Use(middleware.TokenAuthReadOnly(), middleware.TokenReadRateLimit())
 			{
 				tokenUsageRoute.GET("/", controller.GetTokenUsage)
 			}
